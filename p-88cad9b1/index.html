@@ -501,7 +501,7 @@ $('statsBtn').onclick=()=>{renderStats();sheet('stats',true)};
 $('statsClose').onclick=()=>sheet('stats',false);
 
 // ---------- online saving (Google Apps Script; see setup notes) ----------
-const API='';   // web app URL, filled in at deploy
+const API='https://script.google.com/macros/s/AKfycbwJ811A2xui0Q0_vHEiXPnIaP2WB9ef9pviyX88Isv5KHWJWe4ReAo1ofpGPb_HwdvU/exec';   // web app URL, filled in at deploy
 const PKEY='3a3c96f29191a277';  // shared key, must match the script
 const online=()=>!!API;
 let pid=null;try{pid=localStorage.getItem('sudoku-pid')}catch(e){}
