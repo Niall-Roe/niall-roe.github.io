@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sudoku">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%232449d8%27/%3E%3Ctext x=%2716%27 y=%2723%27 font-size=%2720%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27700%27%3E9%3C/text%3E%3C/svg%3E">
+<title>Sudoku</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111317);--ink:light-dark(#16181d,#eceef2);--soft:light-dark(#5d6370,#9aa1ad);
+--line:light-dark(#c9ced8,#353a44);--thick:light-dark(#16181d,#c8ccd4);
+--cell:light-dark(#ffffff,#181b21);--peer:light-dark(#e9eefb,#1f2533);--same:light-dark(#bccbfa,#2f3d66);--sel:light-dark(#ffd84a,#8a7316);
+--acc:light-dark(#2449d8,#7d9bff);--btn:light-dark(#eef0f4,#23272f);--btn2:light-dark(#dde1e8,#2d323c);
+--bad:light-dark(#d4321c,#ff6b57);--badbg:light-dark(#fde3df,#3a1c18)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:960px;margin:0 auto;padding:12px max(16px,env(safe-area-inset-left)) 8px}
+h1{font-size:26px;line-height:1.05;margin:0;font-weight:700;letter-spacing:-.01em}
+.tabs{display:flex;gap:4px;background:var(--btn);border-radius:999px;padding:4px}
+.tabs button{padding:8px 14px;border-radius:999px;font-weight:600;font-size:15px;min-height:38px}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.meta{margin-left:auto;display:flex;align-items:center;gap:4px}
+#timer{font-variant-numeric:tabular-nums;font-weight:600;min-width:52px;text-align:right}
+.icon{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+.icon:hover{background:var(--btn)}
+.icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+main{max-width:960px;margin:0 auto;padding:4px max(16px,env(safe-area-inset-left)) 24px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:820px){main{grid-template-columns:minmax(0,560px) minmax(0,1fr);align-items:start}}
+.wrap{position:relative;container-type:inline-size;width:100%;max-width:560px;margin:0 auto}
+#board{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--thick);border:2px solid var(--thick);aspect-ratio:1}
+.box{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line)}
+.c{background:var(--cell);display:grid;place-items:center;position:relative;font-size:7cqw;font-weight:500;cursor:pointer;aspect-ratio:1}
+.c.peer{background:var(--peer)}.c.same{background:var(--same)}.c.sel{background:var(--sel)}
+.c.g{font-weight:700}.c.u{color:var(--acc)}.c.r{color:var(--soft)}
+.c.bad{color:var(--bad)}.c.bad:not(.sel){background:var(--badbg)}
+.c.r::after{content:"";position:absolute;right:0;top:0;border:0 solid transparent;border-width:0 1.6cqw 1.6cqw 0;border-right-color:var(--soft)}
+.n{display:grid;grid-template-columns:repeat(3,1fr);width:100%;height:100%;padding:3%}
+.n i{font-style:normal;font-size:2.55cqw;line-height:1;display:grid;place-items:center;color:var(--soft);font-weight:500}
+.n i.hit{color:var(--ink);font-weight:700;background:var(--same);border-radius:3px}
+#cover{position:absolute;inset:0;display:none;place-items:center;text-align:center;background:var(--bg);border:2px solid var(--thick)}
+#cover.on{display:grid}
+#cover p{margin:0 0 14px;font-size:20px;font-weight:600}
+.big{background:var(--ink);color:var(--bg);font-weight:700;border-radius:999px;padding:12px 26px;min-height:48px}
+.side{display:grid;gap:14px;max-width:560px;width:100%;margin:0 auto}
+.mode{display:grid;grid-template-columns:1fr 1fr;background:var(--btn);border-radius:12px;padding:4px}
+.mode button{min-height:44px;border-radius:9px;font-weight:600}
+.mode button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 3px #0003}
+#pad{display:grid;grid-template-columns:repeat(9,1fr);gap:6px}
+@media(min-width:820px){#pad{grid-template-columns:repeat(3,1fr);gap:8px}}
+#pad button{background:var(--btn);border-radius:10px;font-size:26px;font-weight:600;aspect-ratio:3/4;display:grid;position:relative;padding:0}
+@media(min-width:820px){#pad button{aspect-ratio:auto;height:72px;font-size:32px}}
+@media(max-width:819px){#pad button small{display:none}}
+#pad button:active{background:var(--btn2)}
+#pad button b{place-self:center;font-weight:600}
+#pad.cand button b{font-size:.55em;color:var(--acc)}
+#pad.cand button[data-d] b{place-self:var(--p)}
+#pad button:disabled{opacity:.28;cursor:default}
+#pad button small{position:absolute;bottom:3px;left:0;right:0;font-size:11px;color:var(--soft);text-align:center;font-weight:500}
+.tools{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tools button{display:grid;justify-items:center;gap:2px;font-size:13px;font-weight:500;padding:6px 0;border-radius:10px;min-height:56px;color:var(--soft)}
+.tools button:hover{background:var(--btn)}
+.tools svg{width:24px;height:24px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#msg{display:none;background:var(--btn);border-radius:12px;padding:12px 14px;font-size:15px}
+#msg.on{display:block}
+#msg .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+#msg .row button{background:var(--bg);border-radius:999px;padding:8px 16px;font-weight:600;min-height:40px}
+#msg .row button.pri{background:var(--ink);color:var(--bg)}
+.bar{max-width:960px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-left)) 10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:15px;color:var(--soft)}
+.bar button{color:var(--acc);font-weight:600;min-height:40px;padding:0 2px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.grid4 div{background:var(--btn);border-radius:12px;padding:10px}
+.grid4 b{display:block;font-size:24px;line-height:1.1}
+.grid4 span{color:var(--soft);font-size:13px}
+.lv{margin:18px 0 6px;font-size:17px}
+.lvrow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;font-size:14px;color:var(--soft)}
+.lvrow b{display:block;color:var(--ink);font-size:18px}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:6px}
+.week div{text-align:center;font-size:12px;color:var(--soft)}
+.week i{display:block;height:44px;border-radius:8px;background:var(--btn);margin-bottom:4px;position:relative;overflow:hidden}
+.week i u{position:absolute;left:0;right:0;bottom:0;background:var(--acc)}
+@media(max-width:600px){.tabs{order:3;width:100%}.tabs button{flex:1}header{row-gap:8px}}
+.keys{color:var(--soft);font-size:13px;margin:0}
+@media(max-width:819px){.keys{display:none}}
+.sheet{position:fixed;inset:0;background:#0007;display:none;align-items:end;justify-content:center;z-index:9}
+.sheet.on{display:flex}
+@media(min-width:600px){.sheet{align-items:center}}
+.card{background:var(--bg);width:100%;max-width:440px;border-radius:18px 18px 0 0;padding:20px max(20px,env(safe-area-inset-left)) max(20px,env(safe-area-inset-bottom));max-height:90vh;overflow:auto}
+@media(min-width:600px){.card{border-radius:18px}}
+.card h2{margin:0 0 12px;font-size:22px}
+.list{display:grid}
+.list button,.list label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 2px;min-height:48px;text-align:left;border-bottom:1px solid var(--line);font-size:16px}
+.list .sub{color:var(--soft);font-size:13px;margin:16px 0 2px}
+.list input{width:22px;height:22px;accent-color:var(--acc)}
+.danger{color:var(--bad)}
+textarea{width:100%;min-height:120px;font:16px/1.4 inherit;font-family:inherit;color:var(--ink);background:var(--btn);border:0;border-radius:12px;padding:12px;-webkit-user-select:text;user-select:text;resize:vertical}
+.fbrow{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.fbrow button{border-radius:999px;padding:10px 18px;font-weight:600;background:var(--btn);min-height:44px}
+.fbnote{color:var(--soft);font-size:13px;margin:8px 0 0}
+#sent{display:grid;gap:8px;margin-top:16px}
+#sent div{background:var(--btn);border-radius:10px;padding:8px 12px;font-size:14px;-webkit-user-select:text;user-select:text}
+#sent span{display:block;color:var(--soft);font-size:12px}
+.stat{display:flex;gap:24px;margin:8px 0 20px}
+.stat b{display:block;font-size:30px}
+.stat span{color:var(--soft);font-size:14px}
+@media(prefers-reduced-motion:no-preference){.c{transition:background .08s}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Sudoku</h1>
+  <nav class="tabs" id="tabs" aria-label="Difficulty">
+    <button id="t-easy" data-v="easy">Easy</button>
+    <button id="t-medium" data-v="medium">Medium</button>
+    <button id="t-hard" data-v="hard">Hard</button>
+  </nav>
+  <div class="meta">
+    <span id="timer">0:00</span>
+    <button class="icon" id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button>
+    <button class="icon" id="statsBtn" aria-label="Statistics"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-6"/></svg></button>
+    <button class="icon" id="fbBtn" aria-label="Suggestion box"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg></button>
+    <button class="icon" id="menuBtn" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</header>
+<div class="bar"><span id="which"></span><button id="swap"></button></div>
+<main>
+  <div class="wrap">
+    <div id="board" role="grid" aria-label="Sudoku board"></div>
+    <div id="cover"><div><p id="coverText">Making a puzzle…</p><button class="big" id="coverBtn" hidden>Resume</button></div></div>
+  </div>
+  <section class="side">
+    <div class="mode" role="group" aria-label="Entry mode">
+      <button id="mNormal" aria-pressed="true">Normal</button>
+      <button id="mCand" aria-pressed="false">Candidate</button>
+    </div>
+    <div id="pad"></div>
+    <div class="tools">
+      <button id="undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Undo</button>
+      <button id="erase"><svg viewBox="0 0 24 24"><path d="M20 20H8l-4-4 10-10 6 6-7 7"/><path d="m9 9 6 6"/></svg>Erase</button>
+      <button id="hint"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>Hint</button>
+      <button id="auto"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M16 12h.01M8 16h.01M12 16h.01"/></svg>Auto notes</button>
+    </div>
+    <div id="msg" role="status"><div id="msgText"></div><div class="row" id="msgRow"></div></div>
+    <p class="keys">Keys: 1–9 to fill, Shift+number for a note, Space switches mode, arrows move, Backspace erases, Ctrl+Z undoes.</p>
+  </section>
+</main>
+
+<div class="sheet" id="menu"><div class="card">
+  <h2>Menu</h2>
+  <div class="list">
+    <button id="mCheckCell">Check this square</button>
+    <button id="mCheckAll">Check puzzle</button>
+    <button id="mRevealCell">Reveal this square</button>
+    <button id="mRevealAll">Reveal puzzle</button>
+    <button id="mRestart">Restart this puzzle</button>
+    <button id="mNew">New puzzle</button>
+    <div class="sub">Settings</div>
+    <label>Show mistakes as I go<input type="checkbox" id="pMist"></label>
+    <label>Remove notes when a number is placed<input type="checkbox" id="pClean" checked></label>
+    <label>Highlight row, column and box<input type="checkbox" id="pPeer" checked></label>
+    <label>Highlight matching numbers<input type="checkbox" id="pSame" checked></label>
+    <label>Show timer<input type="checkbox" id="pTime" checked></label>
+  </div>
+  <div class="fbrow"><button id="menuClose">Done</button></div>
+</div></div>
+
+<div class="sheet" id="fb"><div class="card">
+  <h2>Suggestion box</h2>
+  <p class="fbnote" style="margin:0 0 10px">Anything you'd like changed, added or fixed. Notes are saved with the current puzzle so the problem can be seen.</p>
+  <textarea id="fbText" placeholder="e.g. the numbers are too small, I want a dark mode…"></textarea>
+  <p class="fbnote" id="fbState"></p>
+  <div class="fbrow"><button id="fbClose">Close</button><button id="fbSend" class="big">Send</button></div>
+  <div id="sent"></div>
+</div></div>
+
+<div class="sheet" id="stats"><div class="card">
+  <h2>Your record</h2>
+  <div id="statsBody"></div>
+  <p class="fbnote" id="syncNote"></p>
+  <div class="fbrow"><button id="statsClose">Done</button></div>
+</div></div>
+
+<div class="sheet" id="win"><div class="card">
+  <h2 id="winTitle">Solved</h2>
+  <div class="stat"><div><b id="winTime">0:00</b><span>Time</span></div><div><b id="winDiff">Easy</b><span>Level</span></div><div><b id="winHints">0</b><span>Hints</span></div><div><b id="winStreak">0</b><span>Day streak</span></div></div>
+  <div class="fbrow"><button id="winClose">Close</button><button class="big" id="winNew">New puzzle</button></div>
+</div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const ROW=i=>i/9|0,COL=i=>i%9,BOX=i=>(ROW(i)/3|0)*3+(COL(i)/3|0);
+const UNITS=[];
+for(let r=0;r<9;r++)UNITS.push([...Array(9)].map((_,c)=>r*9+c));
+for(let c=0;c<9;c++)UNITS.push([...Array(9)].map((_,r)=>r*9+c));
+for(let b=0;b<9;b++)UNITS.push([...Array(9)].map((_,k)=>((b/3|0)*3+(k/3|0))*9+(b%3)*3+k%3));
+const PEERS=[...Array(81)].map((_,i)=>{const s=new Set();for(const u of UNITS)if(u.includes(i))for(const j of u)if(j!==i)s.add(j);return[...s]});
+const pop=m=>{let c=0;while(m){m&=m-1;c++}return c};
+const bits=m=>{const a=[];for(let d=1;d<=9;d++)if(m>>d&1)a.push(d);return a};
+let rnd=Math.random;
+const seeded=str=>{let h=1779033703^str.length;for(let i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}let a=h>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}};
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rnd()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const UNAME=u=>u<9?'row':u<18?'column':'box';
+
+// ---------- solver and generator ----------
+function search(g0,limit,rand){
+  const g=g0.slice(),R=Array(9).fill(0),C=Array(9).fill(0),B=Array(9).fill(0);
+  for(let i=0;i<81;i++)if(g[i]){const m=1<<g[i],r=ROW(i),c=COL(i),b=BOX(i);if((R[r]|C[c]|B[b])&m)return{n:0};R[r]|=m;C[c]|=m;B[b]|=m}
+  let n=0,sol=null;
+  const rec=()=>{
+    let best=-1,bm=0,bc=10;
+    for(let i=0;i<81;i++)if(!g[i]){const m=~(R[ROW(i)]|C[COL(i)]|B[BOX(i)])&1022,c=pop(m);if(c<bc){bc=c;best=i;bm=m;if(c<2)break}}
+    if(best<0){n++;if(!sol)sol=g.slice();return}
+    if(!bc)return;
+    const ds=bits(bm);if(rand)shuffle(ds);
+    const r=ROW(best),c=COL(best),b=BOX(best);
+    for(const d of ds){const m=1<<d;g[best]=d;R[r]|=m;C[c]|=m;B[b]|=m;rec();g[best]=0;R[r]^=m;C[c]^=m;B[b]^=m;if(n>=limit)return}
+  };
+  rec();return{n,sol};
+}
+function candsOf(g){const cand=Array(81).fill(0);for(let i=0;i<81;i++)if(!g[i]){let m=1022;for(const j of PEERS[i])if(g[j])m&=~(1<<g[j]);cand[i]=m}return cand}
+function eliminate(g,cand){
+  let any=false;
+  const rm=(cells,m)=>{for(const i of cells)if(!g[i]&&cand[i]&m){cand[i]&=~m;any=true}};
+  for(let b=0;b<9;b++){const box=UNITS[18+b];
+    for(let d=1;d<=9;d++){const m=1<<d,cs=box.filter(i=>!g[i]&&cand[i]&m);if(cs.length<2)continue;
+      const r=ROW(cs[0]);if(cs.every(i=>ROW(i)===r))rm(UNITS[r].filter(i=>BOX(i)!==b),m);
+      const c=COL(cs[0]);if(cs.every(i=>COL(i)===c))rm(UNITS[9+c].filter(i=>BOX(i)!==b),m);}}
+  for(let u=0;u<18;u++){const line=UNITS[u];
+    for(let d=1;d<=9;d++){const m=1<<d,cs=line.filter(i=>!g[i]&&cand[i]&m);if(cs.length<2)continue;
+      const b=BOX(cs[0]);if(cs.every(i=>BOX(i)===b))rm(UNITS[18+b].filter(i=>!line.includes(i)),m);}}
+  for(const u of UNITS){const ps=u.filter(i=>!g[i]&&pop(cand[i])===2);
+    for(let a=0;a<ps.length;a++)for(let b=a+1;b<ps.length;b++)if(cand[ps[a]]===cand[ps[b]])rm(u.filter(i=>i!==ps[a]&&i!==ps[b]),cand[ps[a]]);}
+  return any;
+}
+// find one logical step from position g with candidate masks cand
+function single(g,cand){
+  for(let i=0;i<81;i++)if(!g[i]&&pop(cand[i])===1)return{i,d:bits(cand[i])[0],why:'cell'};
+  for(let u=0;u<27;u++)for(let d=1;d<=9;d++){const m=1<<d;let at=-1,k=0;
+    for(const i of UNITS[u]){if(g[i]===d){k=-1;break}if(!g[i]&&cand[i]&m){at=i;k++}}
+    if(k===1)return{i:at,d,why:UNAME(u)}}
+  return null;
+}
+function logic(p,level){
+  const g=p.slice(),cand=candsOf(g);let hard=false;
+  for(;;){
+    if(g.every(Boolean))return{solved:true,hard};
+    for(let i=0;i<81;i++)if(!g[i]&&!cand[i])return{solved:false};
+    const s=single(g,cand);
+    if(s){g[s.i]=s.d;cand[s.i]=0;for(const j of PEERS[s.i])cand[j]&=~(1<<s.d);continue}
+    if(level>1&&eliminate(g,cand)){hard=true;continue}
+    return{solved:false};
+  }
+}
+const grade=p=>logic(p,1).solved?1:logic(p,2).solved?2:3;
+function generate(diff,seed){
+  rnd=seed?seeded(seed):Math.random;
+  try{return gen(diff)}finally{rnd=Math.random}
+}
+function gen(diff){
+  let last=null;
+  for(let at=0;at<80;at++){
+    const sol=search(Array(81).fill(0),1,true).sol,p=sol.slice();
+    const target=diff==='easy'?36+(rnd()*4|0):0;
+    let clues=81;
+    for(const i of shuffle([...Array(41).keys()])){
+      const j=80-i,k=i===j?1:2;if(clues-k<target)continue;
+      const a=p[i],b=p[j];p[i]=0;p[j]=0;
+      let ok=search(p,2).n===1;
+      if(ok){const gr=grade(p);ok=diff==='hard'?gr<=2:gr===1}
+      if(ok)clues-=k;else{p[i]=a;p[j]=b}
+    }
+    last={puzzle:p,solution:sol};
+    if(diff==='hard'&&grade(p)!==2)continue;
+    return last;
+  }
+  return last;
+}
+
+// ---------- state ----------
+const KEY='sudoku-v1';
+let store={cur:'easy',kind:{easy:'daily',medium:'daily',hard:'daily'},games:{},history:[],savedAt:0,prefs:{mist:false,clean:true,peer:true,same:true,time:true}};
+const adopt=s=>{if(s&&s.games)store={...store,...s,kind:{...store.kind,...s.kind},prefs:{...store.prefs,...s.prefs},history:s.history||[]}};
+try{adopt(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const slotOf=diff=>store.kind[diff]==='daily'?`d:${today()}:${diff}`:`x:${diff}`;
+let pushTimer=null;
+let S=null,sel=-1,mode='normal',hist=[],busy=false;
+const save=()=>{store.savedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}clearTimeout(pushTimer);pushTimer=setTimeout(pushOnline,2500)};
+window.claude?.hot?.snapshot?.(()=>store);
+
+function fresh(diff,kind,g){
+  return{diff,kind,date:today(),puzzle:g.puzzle,sol:g.solution,vals:g.puzzle.slice(),notes:Array(81).fill(0),rev:[],flag:[],time:0,hints:0,mist:0,done:false};
+}
+const LEVEL=d=>d[0].toUpperCase()+d.slice(1);
+const nice=iso=>new Date(iso+'T12:00:00').toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});
+function load(diff,forceNew){
+  store.cur=diff;hideMsg();
+  for(const k of Object.keys(store.games))if(k.startsWith('d:')&&!k.startsWith(`d:${today()}:`))delete store.games[k];
+  for(const b of document.querySelectorAll('#tabs button'))b.setAttribute('aria-pressed',b.dataset.v===diff);
+  const kind=store.kind[diff],slot=slotOf(diff),have=store.games[slot];
+  $('which').textContent=kind==='daily'?`Today's ${diff} · ${nice(today())}`:`Extra ${diff} puzzle`;
+  $('swap').textContent=kind==='daily'?'Play an extra':"Back to today's";
+  if(have&&!(forceNew&&kind==='extra')){S=have;hist=[];sel=S.vals.findIndex(v=>!v);uncover();if(S.paused)cover('Paused',true);render();save();return}
+  busy=true;cover('Making a puzzle…',false);
+  setTimeout(()=>{
+    S=fresh(diff,kind,generate(diff,kind==='daily'?'daily '+today()+' '+diff:null));store.games[slot]=S;hist=[];sel=S.vals.findIndex(v=>!v);
+    busy=false;uncover();render();save();
+  },30);
+}
+function swap(){if(busy)return;const d=store.cur;store.kind[d]=store.kind[d]==='daily'?'extra':'daily';load(d)}
+function newExtra(){store.kind[store.cur]='extra';load(store.cur,true)}
+
+// ---------- board ----------
+const board=$('board');
+board.innerHTML=[...Array(9)].map((_,b)=>`<div class="box">${[...Array(9)].map((_,k)=>{const i=((b/3|0)*3+(k/3|0))*9+(b%3)*3+k%3;return`<div class="c" role="gridcell" data-i="${i}"></div>`}).join('')}</div>`).join('');
+const cells=[];for(const el of board.querySelectorAll('.c'))cells[+el.dataset.i]=el;
+board.addEventListener('pointerdown',e=>{const c=e.target.closest('.c');if(!c||busy||S.done&&false)return;sel=+c.dataset.i;render()});
+
+function wrongAt(i){return S.vals[i]&&!S.puzzle[i]&&S.vals[i]!==S.sol[i]}
+function render(){
+  if(!S)return;
+  const P=store.prefs,sv=sel>=0?S.vals[sel]:0;
+  const peers=new Set(sel>=0&&P.peer?PEERS[sel]:[]);
+  const flag=new Set(S.flag),rev=new Set(S.rev);
+  for(let i=0;i<81;i++){
+    const el=cells[i],v=S.vals[i];
+    let cls='c';
+    if(peers.has(i))cls+=' peer';
+    if(P.same&&sv&&v===sv&&i!==sel)cls+=' same';
+    if(i===sel)cls+=' sel';
+    if(v){cls+=S.puzzle[i]?' g':rev.has(i)?' r':' u';
+      const clash=PEERS[i].some(j=>S.vals[j]===v);
+      if(clash&&!S.puzzle[i]||flag.has(i)||P.mist&&wrongAt(i))cls+=' bad';
+      el.textContent=v}
+    else if(S.notes[i]){
+      el.innerHTML='<div class="n">'+[1,2,3,4,5,6,7,8,9].map(d=>S.notes[i]>>d&1?`<i${P.same&&d===sv?' class="hit"':''}>${d}</i>`:'<i></i>').join('')+'</div>'}
+    else el.textContent='';
+    el.className=cls;
+    el.setAttribute('aria-label',`Row ${ROW(i)+1} column ${COL(i)+1}${v?', '+v:''}`);
+  }
+  renderPad();tick(true);
+}
+const POS=['start start','start center','start end','center start','center center','center end','end start','end center','end end'];
+const pad=$('pad');
+pad.innerHTML=[1,2,3,4,5,6,7,8,9].map(d=>`<button data-d="${d}" style="--p:${POS[d-1]}" aria-label="${d}"><b>${d}</b><small></small></button>`).join('');
+function renderPad(){
+  pad.classList.toggle('cand',mode==='cand');
+  $('mNormal').setAttribute('aria-pressed',mode==='normal');$('mCand').setAttribute('aria-pressed',mode==='cand');
+  for(const b of pad.children){const d=+b.dataset.d,n=S.vals.filter((v,i)=>v===d&&v===S.sol[i]).length;
+    b.disabled=n>=9;b.querySelector('small').textContent=9-n>0&&mode==='normal'?9-n:''}
+}
+pad.addEventListener('click',e=>{const b=e.target.closest('button');if(b)input(+b.dataset.d,false)});
+
+// ---------- actions ----------
+function push(){hist.push({vals:S.vals.slice(),notes:S.notes.slice(),flag:S.flag.slice(),rev:S.rev.slice()});if(hist.length>400)hist.shift()}
+function editable(){return S&&!busy&&!S.done&&!S.paused&&sel>=0&&!S.puzzle[sel]&&!S.rev.includes(sel)}
+function input(d,note){
+  if(!editable())return;
+  hideMsg();
+  const i=sel;
+  if(mode==='cand'||note){if(S.vals[i])return;push();S.notes[i]^=1<<d}
+  else{if(S.vals[i]===d)return;push();if(d!==S.sol[i])S.mist=(S.mist||0)+1;S.vals[i]=d;S.notes[i]=0;S.flag=S.flag.filter(x=>x!==i);
+    if(store.prefs.clean)for(const j of PEERS[i])S.notes[j]&=~(1<<d)}
+  after();
+}
+function erase(){
+  if(!editable())return;
+  const i=sel;if(!S.vals[i]&&!S.notes[i])return;
+  push();if(S.vals[i])S.vals[i]=0;else S.notes[i]=0;S.flag=S.flag.filter(x=>x!==i);after();
+}
+function undo(){if(!hist.length||S.done)return;Object.assign(S,hist.pop());hideMsg();after()}
+function after(){
+  render();
+  if(S.vals.every((v,i)=>v===S.sol[i])){S.done=true;render();setTimeout(win,250)}
+  save();
+}
+function autoNotes(){
+  if(!S||S.done||busy)return;push();
+  const c=candsOf(S.vals);for(let i=0;i<81;i++)S.notes[i]=S.vals[i]?0:c[i];after();
+}
+function place(i,d,reveal){
+  push();S.vals[i]=d;S.notes[i]=0;S.flag=S.flag.filter(x=>x!==i);
+  if(reveal&&!S.rev.includes(i))S.rev.push(i);
+  if(store.prefs.clean)for(const j of PEERS[i])S.notes[j]&=~(1<<d);
+  sel=i;after();
+}
+const NAME=i=>`row ${ROW(i)+1}, column ${COL(i)+1}`;
+function hint(){
+  if(!S||S.done||busy)return;
+  const wrong=[...Array(81).keys()].filter(wrongAt);
+  if(wrong.length){const i=wrong[0];sel=i;render();
+    return msg(`The ${S.vals[i]} in ${NAME(i)} is not right.`,[['Erase it',()=>{sel=i;erase();hideMsg()},1],['Close',hideMsg]])}
+  const g=S.vals.slice(),cand=candsOf(g);
+  // prefer a step in the selected square's row, column or box
+  let s=single(g,cand);
+  if(s&&sel>=0){for(let i of[sel,...PEERS[sel]]){if(!g[i]&&pop(cand[i])===1){s={i,d:bits(cand[i])[0],why:'cell'};break}}}
+  let extra=false;
+  if(!s){for(let k=0;k<20&&!s&&eliminate(g,cand);k++)s=single(g,cand);extra=!!s}
+  if(!s){if(sel>=0&&!S.vals[sel]){const i=sel;return msg('No simple step is left from here. You can reveal this square.',[['Reveal it',()=>{S.hints++;place(i,S.sol[i],true);hideMsg()},1],['Close',hideMsg]])}
+    return msg('No simple step is left from here. Select an empty square to reveal it.',[['Close',hideMsg]])}
+  const {i,d,why}=s;sel=i;render();
+  const text=extra?`Rule out some candidates first (a pair, or a number confined to one line of a box). Then only ${d} fits in ${NAME(i)}.`
+    :why==='cell'?`Only ${d} fits in ${NAME(i)}: every other number is already in its row, column or box.`
+    :`In this ${why}, ${d} can only go in ${NAME(i)}.`;
+  msg(text,[[`Place ${d}`,()=>{S.hints++;place(i,d,false);hideMsg()},1],['Close',hideMsg]]);
+}
+function checkCell(){if(sel<0||!S.vals[sel]||S.puzzle[sel])return msg('Select a square you filled in to check it.',[['Close',hideMsg]]);
+  if(wrongAt(sel)){if(!S.flag.includes(sel))S.flag.push(sel);render();save();msg('That square is wrong.',[['Close',hideMsg]])}else msg('That square is right.',[['Close',hideMsg]])}
+function checkAll(){const w=[...Array(81).keys()].filter(wrongAt);S.flag=w;render();save();
+  msg(w.length?`${w.length} square${w.length>1?'s are':' is'} wrong, marked in red.`:'Everything filled in so far is right.',[['Close',hideMsg]])}
+function revealCell(){if(sel<0||S.puzzle[sel]||S.vals[sel]===S.sol[sel])return msg('Select an empty or wrong square to reveal it.',[['Close',hideMsg]]);S.hints++;place(sel,S.sol[sel],true)}
+function revealAll(){push();for(let i=0;i<81;i++)if(S.vals[i]!==S.sol[i]){S.vals[i]=S.sol[i];S.rev.push(i);S.notes[i]=0}S.revealedAll=true;after()}
+function restart(){push();S.vals=S.puzzle.slice();S.notes=Array(81).fill(0);S.flag=[];S.rev=[];S.time=0;S.hints=0;S.done=false;hideMsg();after()}
+
+function msg(t,btns){$('msgText').textContent=t;const row=$('msgRow');row.innerHTML='';
+  for(const[l,f,pri]of btns){const b=document.createElement('button');b.textContent=l;if(pri)b.className='pri';b.onclick=f;row.append(b)}
+  $('msg').classList.add('on')}
+function hideMsg(){$('msg').classList.remove('on')}
+function cover(t,btn){$('coverText').textContent=t;$('coverBtn').hidden=!btn;$('cover').classList.add('on')}
+function uncover(){$('cover').classList.remove('on')}
+
+// ---------- timer, pause, win ----------
+const fmt=s=>{const h=s/3600|0,m=(s/60|0)%60,x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+function tick(show){if(!S)return;$('timer').textContent=fmt(S.time);$('timer').style.visibility=store.prefs.time?'visible':'hidden'}
+setInterval(()=>{if(S&&!S.done&&!S.paused&&!busy&&!document.hidden&&!$('win').classList.contains('on')){S.time++;tick();if(S.time%5===0)save()}},1000);
+function pause(){if(!S||S.done||busy)return;S.paused=true;cover('Paused',true);save()}
+function resume(){S.paused=false;uncover();render()}
+$('pause').onclick=()=>S?.paused?resume():pause();
+$('coverBtn').onclick=resume;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+function win(){
+  if(!S.logged){S.logged=true;store.history.push({diff:S.diff,kind:S.kind||'extra',date:S.date||today(),time:S.time,hints:S.hints,mist:S.mist||0,rev:!!S.revealedAll,at:Date.now()});save();logGame(store.history[store.history.length-1])}
+  const st=streak();$('winStreak').textContent=st;
+  $('winTitle').textContent=S.revealedAll?'Puzzle revealed':S.kind==='daily'?`Today's ${S.diff} puzzle, solved`:'Solved';
+  $('winTime').textContent=fmt(S.time);$('winDiff').textContent=S.diff[0].toUpperCase()+S.diff.slice(1);$('winHints').textContent=S.hints;
+  $('win').classList.add('on')}
+$('winClose').onclick=()=>$('win').classList.remove('on');
+$('winNew').onclick=()=>{$('win').classList.remove('on');newExtra()};
+
+// ---------- controls ----------
+for(const b of document.querySelectorAll('#tabs button'))b.onclick=()=>{if(!busy)load(b.dataset.v)};
+$('mNormal').onclick=()=>{mode='normal';renderPad()};
+$('mCand').onclick=()=>{mode='cand';renderPad()};
+$('undo').onclick=undo;$('erase').onclick=erase;$('hint').onclick=hint;$('auto').onclick=autoNotes;
+const sheet=(id,on)=>$(id).classList.toggle('on',on);
+$('menuBtn').onclick=()=>sheet('menu',true);$('menuClose').onclick=()=>sheet('menu',false);
+for(const s of document.querySelectorAll('.sheet'))s.addEventListener('click',e=>{if(e.target===s&&s.id!=='win')s.classList.remove('on')});
+const act=f=>()=>{sheet('menu',false);if(S&&!busy)f()};
+$('mCheckCell').onclick=act(checkCell);$('mCheckAll').onclick=act(checkAll);
+$('mRevealCell').onclick=act(revealCell);$('mRevealAll').onclick=act(revealAll);
+$('mRestart').onclick=act(restart);$('mNew').onclick=act(newExtra);$('swap').onclick=swap;
+const prefIds={pMist:'mist',pClean:'clean',pPeer:'peer',pSame:'same',pTime:'time'};
+for(const[id,k]of Object.entries(prefIds)){$(id).checked=store.prefs[k];$(id).onchange=()=>{store.prefs[k]=$(id).checked;save();render()}}
+
+document.addEventListener('keydown',e=>{
+  if(!S||e.target.tagName==='TEXTAREA'||document.querySelector('.sheet.on'))return;
+  const k=e.key;
+  if((e.ctrlKey||e.metaKey)&&k.toLowerCase()==='z'){e.preventDefault();return undo()}
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  const m=e.code&&e.code.match(/^(Digit|Numpad)([1-9])$/);
+  if(m){e.preventDefault();return input(+m[2],e.shiftKey)}
+  if(k===' '){e.preventDefault();mode=mode==='normal'?'cand':'normal';return renderPad()}
+  if(k==='Backspace'||k==='Delete'||k==='0'){e.preventDefault();return erase()}
+  const mv={ArrowUp:-9,ArrowDown:9,ArrowLeft:-1,ArrowRight:1}[k];
+  if(mv!==undefined){e.preventDefault();if(sel<0)sel=0;else{let r=ROW(sel),c=COL(sel);if(mv===-9)r=(r+8)%9;if(mv===9)r=(r+1)%9;if(mv===-1)c=(c+8)%9;if(mv===1)c=(c+1)%9;sel=r*9+c}render()}
+});
+
+// ---------- stats ----------
+const dayKey=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const prevDay=iso=>{const d=new Date(iso+'T12:00:00');d.setDate(d.getDate()-1);return dayKey(d)};
+function streak(){
+  const days=new Set(store.history.filter(h=>h.kind==='daily'&&!h.rev).map(h=>h.date));
+  let d=today();if(!days.has(d))d=prevDay(d);let n=0;while(days.has(d)){n++;d=prevDay(d)}return n;
+}
+function best(){const days=[...new Set(store.history.filter(h=>h.kind==='daily'&&!h.rev).map(h=>h.date))].sort();let b=0,run=0,prev=null;for(const d of days){run=prev&&prevDay(d)===prev?run+1:1;b=Math.max(b,run);prev=d}return b}
+function renderStats(){
+  const H=store.history,ok=H.filter(h=>!h.rev);
+  const playedToday=H.filter(h=>dayKey(h.at)===today()).length;
+  let html=`<div class="grid4"><div><b>${ok.length}</b><span>Solved</span></div><div><b>${streak()}</b><span>Day streak</span></div><div><b>${best()}</b><span>Best streak</span></div><div><b>${playedToday}</b><span>Today</span></div></div>`;
+  for(const d of['easy','medium','hard']){
+    const L=ok.filter(h=>h.diff===d),t=L.map(h=>h.time),clean=L.filter(h=>!h.hints&&!h.mist).length;
+    const avg=t.length?Math.round(t.reduce((a,b)=>a+b,0)/t.length):0;
+    html+=`<h3 class="lv">${LEVEL(d)}</h3><div class="lvrow"><div><b>${L.length}</b>solved</div><div><b>${t.length?fmt(Math.min(...t)):'–'}</b>best time</div><div><b>${t.length?fmt(avg):'–'}</b>average</div><div><b>${clean}</b>no hints or mistakes</div></div>`;
+  }
+  const days=[];let d=today();for(let k=0;k<7;k++){days.unshift(d);d=prevDay(d)}
+  const mins=days.map(x=>H.filter(h=>dayKey(h.at)===x).reduce((a,h)=>a+h.time,0)/60);
+  const mx=Math.max(10,...mins);
+  html+=`<h3 class="lv">Minutes on solved puzzles, last 7 days</h3><div class="week">${days.map((x,k)=>`<div><i><u style="height:${(mins[k]/mx*100).toFixed(0)}%"></u></i>${new Date(x+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'})}<br>${Math.round(mins[k])}</div>`).join('')}</div>`;
+  $('statsBody').innerHTML=html;
+  $('syncNote').textContent=online()?(syncOk?`Saved online. Player code ${pid}.`:`Saved on this phone; online saving will catch up when there is a connection. Player code ${pid}.`):'Saved on this device.';
+}
+$('statsBtn').onclick=()=>{renderStats();sheet('stats',true)};
+$('statsClose').onclick=()=>sheet('stats',false);
+
+// ---------- online saving (Google Apps Script; see setup notes) ----------
+const API='https://script.google.com/macros/s/AKfycbwJ811A2xui0Q0_vHEiXPnIaP2WB9ef9pviyX88Isv5KHWJWe4ReAo1ofpGPb_HwdvU/exec';   // web app URL, filled in at deploy
+const PKEY='3a3c96f29191a277';  // shared key, must match the script
+const online=()=>!!API;
+let pid=null;try{pid=localStorage.getItem('sudoku-pid')}catch(e){}
+if(!pid){pid=(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)).slice(0,8).toUpperCase();try{localStorage.setItem('sudoku-pid',pid)}catch(e){}}
+async function api(body){
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...body,key:PKEY,id:pid})});
+  const x=await r.json();if(!x.ok)throw new Error(x.error||'failed');return x;
+}
+let syncOk=false;
+async function pushOnline(){
+  if(!online())return;
+  try{await api({op:'save',at:store.savedAt,json:JSON.stringify({...store,history:[]})});syncOk=true}catch(e){syncOk=false}
+}
+function logGame(h){if(online())api({op:'game',game:h}).catch(()=>{})}
+async function pullOnline(){
+  if(!online())return;
+  try{const x=await api({op:'load'});syncOk=true;
+    const seen=new Set(store.history.map(h=>h.at));
+    for(const h of x.games||[])if(!seen.has(h.at))store.history.push(h);
+    // send up any solved games the sheet hasn't got
+    const there=new Set((x.games||[]).map(h=>h.at));
+    for(const h of store.history)if(!there.has(h.at))logGame(h);
+    if(x.json&&x.at>store.savedAt){const hist=store.history;adopt(JSON.parse(x.json));store.history=hist;store.savedAt=x.at;try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}if(!busy)load(store.cur);}
+    else{try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}if(x.at<store.savedAt)pushOnline()}
+  }catch(e){syncOk=false}
+}
+
+// ---------- suggestion box ----------
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+$('fbBtn').onclick=()=>{sheet('fb',true);fbState(online()?'':'The suggestion box is not connected yet. Send copies the note so you can paste it in a message.');showSent()};
+$('fbClose').onclick=()=>sheet('fb',false);
+function fbState(t){$('fbState').textContent=t}
+function showSent(){const L=(store.sent||[]).slice(-20).reverse();
+  $('sent').innerHTML=L.length?'<div class="fbnote" style="background:none;padding:0">Sent so far</div>'+L.map(x=>`<div><span>${esc(new Date(x.at).toLocaleString())}</span>${esc(x.text)}</div>`).join(''):''}
+$('fbSend').onclick=async()=>{
+  const text=$('fbText').value.trim();if(!text)return;
+  if(!online()){try{await navigator.clipboard.writeText(text);fbState('Copied. Paste it in a message.')}catch(e){fbState('Could not copy.')}return}
+  const ctx=S?{diff:S.diff,kind:S.kind,time:S.time,puzzle:S.puzzle.join(''),vals:S.vals.join(''),sel,mode,w:innerWidth,h:innerHeight,ua:navigator.userAgent}:{};
+  $('fbSend').disabled=true;fbState('Sending…');
+  try{await api({op:'feedback',text:text.slice(0,4000),ctx:JSON.stringify(ctx)});
+    (store.sent=store.sent||[]).push({at:Date.now(),text:text.slice(0,4000)});save();
+    $('fbText').value='';fbState('Sent. Thank you.');showSent()}
+  catch(e){fbState('That did not send. Check the connection and try again.')}
+  $('fbSend').disabled=false;
+};
+pullOnline();
+
+// ---------- start ----------
+const start=()=>load(store.cur);
+window.claude?.hot?.ready?window.claude.hot.ready(start):start();
+}
+</script>
+</body>
+</html>
