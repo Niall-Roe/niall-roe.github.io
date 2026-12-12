@@ -67,6 +67,7 @@ main{max-width:960px;margin:0 auto;padding:4px max(16px,env(safe-area-inset-left
 .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .tools button{display:grid;justify-items:center;gap:2px;font-size:13px;font-weight:500;padding:6px 0;border-radius:10px;min-height:56px;color:var(--soft)}
 .tools button:hover{background:var(--btn)}
+.tools button[aria-pressed=true]{background:var(--same);color:var(--ink)}
 .tools svg{width:24px;height:24px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #msg{display:none;background:var(--btn);border-radius:12px;padding:12px 14px;font-size:15px}
 #msg.on{display:block}
@@ -145,7 +146,7 @@ textarea{width:100%;min-height:120px;font:16px/1.4 inherit;font-family:inherit;c
       <button id="undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Undo</button>
       <button id="erase"><svg viewBox="0 0 24 24"><path d="M20 20H8l-4-4 10-10 6 6-7 7"/><path d="m9 9 6 6"/></svg>Erase</button>
       <button id="hint"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>Hint</button>
-      <button id="auto"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M16 12h.01M8 16h.01M12 16h.01"/></svg>Auto notes</button>
+      <button id="auto"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M16 12h.01M8 16h.01M12 16h.01"/></svg><span id="autoLbl">Auto notes</span></button>
     </div>
     <div id="msg" role="status"><div id="msgText"></div><div class="row" id="msgRow"></div></div>
     <p class="keys">Keys: 1–9 to fill, Shift+number for a note, Space switches mode, arrows move, Backspace erases, Ctrl+Z undoes.</p>
@@ -352,6 +353,8 @@ const POS=['start start','start center','start end','center start','center cente
 const pad=$('pad');
 pad.innerHTML=[1,2,3,4,5,6,7,8,9].map(d=>`<button data-d="${d}" style="--p:${POS[d-1]}" aria-label="${d}"><b>${d}</b><small></small></button>`).join('');
 function renderPad(){
+  pauseIcon();
+  $('auto').setAttribute('aria-pressed',!!S.auto);$('autoLbl').textContent=S.auto?'Auto notes on':'Auto notes';
   pad.classList.toggle('cand',mode==='cand');
   $('mNormal').setAttribute('aria-pressed',mode==='normal');$('mCand').setAttribute('aria-pressed',mode==='cand');
   for(const b of pad.children){const d=+b.dataset.d,n=S.vals.filter((v,i)=>v===d&&v===S.sol[i]).length;
@@ -360,7 +363,7 @@ function renderPad(){
 pad.addEventListener('click',e=>{const b=e.target.closest('button');if(b)input(+b.dataset.d,false)});
 
 // ---------- actions ----------
-function push(){hist.push({vals:S.vals.slice(),notes:S.notes.slice(),flag:S.flag.slice(),rev:S.rev.slice()});if(hist.length>400)hist.shift()}
+function push(){hist.push({vals:S.vals.slice(),notes:S.notes.slice(),flag:S.flag.slice(),rev:S.rev.slice(),auto:!!S.auto,manual:S.manual?S.manual.slice():null});if(hist.length>400)hist.shift()}
 function editable(){return S&&!busy&&!S.done&&!S.paused&&sel>=0&&!S.puzzle[sel]&&!S.rev.includes(sel)}
 function input(d,note){
   if(!editable())return;
@@ -368,13 +371,13 @@ function input(d,note){
   const i=sel;
   if(mode==='cand'||note){if(S.vals[i])return;push();S.notes[i]^=1<<d}
   else{if(S.vals[i]===d)return;push();if(d!==S.sol[i])S.mist=(S.mist||0)+1;S.vals[i]=d;S.notes[i]=0;S.flag=S.flag.filter(x=>x!==i);
-    if(store.prefs.clean)for(const j of PEERS[i])S.notes[j]&=~(1<<d)}
+    if(store.prefs.clean||S.auto)for(const j of PEERS[i])S.notes[j]&=~(1<<d)}
   after();
 }
 function erase(){
   if(!editable())return;
   const i=sel;if(!S.vals[i]&&!S.notes[i])return;
-  push();if(S.vals[i])S.vals[i]=0;else S.notes[i]=0;S.flag=S.flag.filter(x=>x!==i);after();
+  push();const d=S.vals[i];if(d){S.vals[i]=0;if(S.auto)refill(i,d)}else S.notes[i]=0;S.flag=S.flag.filter(x=>x!==i);after();
 }
 function undo(){if(!hist.length||S.done)return;Object.assign(S,hist.pop());hideMsg();after()}
 function after(){
@@ -382,14 +385,23 @@ function after(){
   if(S.vals.every((v,i)=>v===S.sol[i])){S.done=true;render();setTimeout(win,250)}
   save();
 }
+// Auto notes is a switch. On: keep the user's own notes aside and show every candidate.
+// Off: put the user's own notes back (minus squares filled since).
 function autoNotes(){
-  if(!S||S.done||busy)return;push();
-  const c=candsOf(S.vals);for(let i=0;i<81;i++)S.notes[i]=S.vals[i]?0:c[i];after();
+  if(!S||S.done||busy||S.paused)return;push();hideMsg();
+  if(!S.auto){S.manual=S.notes.slice();const c=candsOf(S.vals);for(let i=0;i<81;i++)S.notes[i]=S.vals[i]?0:c[i];S.auto=true}
+  else{S.notes=(S.manual||Array(81).fill(0)).map((m,i)=>S.vals[i]?0:m);S.manual=null;S.auto=false}
+  after();
+}
+// after an erase in auto mode, the erased number becomes possible again nearby
+function refill(i,d){
+  const c=candsOf(S.vals);S.notes[i]=c[i];
+  for(const j of PEERS[i])if(!S.vals[j]&&c[j]>>d&1)S.notes[j]|=1<<d;
 }
 function place(i,d,reveal){
   push();S.vals[i]=d;S.notes[i]=0;S.flag=S.flag.filter(x=>x!==i);
   if(reveal&&!S.rev.includes(i))S.rev.push(i);
-  if(store.prefs.clean)for(const j of PEERS[i])S.notes[j]&=~(1<<d);
+  if(store.prefs.clean||S.auto)for(const j of PEERS[i])S.notes[j]&=~(1<<d);
   sel=i;after();
 }
 const NAME=i=>`row ${ROW(i)+1}, column ${COL(i)+1}`;
@@ -418,7 +430,7 @@ function checkAll(){const w=[...Array(81).keys()].filter(wrongAt);S.flag=w;rende
   msg(w.length?`${w.length} square${w.length>1?'s are':' is'} wrong, marked in red.`:'Everything filled in so far is right.',[['Close',hideMsg]])}
 function revealCell(){if(sel<0||S.puzzle[sel]||S.vals[sel]===S.sol[sel])return msg('Select an empty or wrong square to reveal it.',[['Close',hideMsg]]);S.hints++;place(sel,S.sol[sel],true)}
 function revealAll(){push();for(let i=0;i<81;i++)if(S.vals[i]!==S.sol[i]){S.vals[i]=S.sol[i];S.rev.push(i);S.notes[i]=0}S.revealedAll=true;after()}
-function restart(){push();S.vals=S.puzzle.slice();S.notes=Array(81).fill(0);S.flag=[];S.rev=[];S.time=0;S.hints=0;S.done=false;hideMsg();after()}
+function restart(){push();S.vals=S.puzzle.slice();S.notes=Array(81).fill(0);S.auto=false;S.manual=null;S.flag=[];S.rev=[];S.time=0;S.hints=0;S.done=false;hideMsg();after()}
 
 function msg(t,btns){$('msgText').textContent=t;const row=$('msgRow');row.innerHTML='';
   for(const[l,f,pri]of btns){const b=document.createElement('button');b.textContent=l;if(pri)b.className='pri';b.onclick=f;row.append(b)}
@@ -431,8 +443,10 @@ function uncover(){$('cover').classList.remove('on')}
 const fmt=s=>{const h=s/3600|0,m=(s/60|0)%60,x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
 function tick(show){if(!S)return;$('timer').textContent=fmt(S.time);$('timer').style.visibility=store.prefs.time?'visible':'hidden'}
 setInterval(()=>{if(S&&!S.done&&!S.paused&&!busy&&!document.hidden&&!$('win').classList.contains('on')){S.time++;tick();if(S.time%5===0)save()}},1000);
-function pause(){if(!S||S.done||busy)return;S.paused=true;cover('Paused',true);save()}
-function resume(){S.paused=false;uncover();render()}
+const PIC={pause:'<path d="M9 5v14M15 5v14"/>',play:'<path d="M8 5l11 7-11 7z"/>'};
+function pauseIcon(){$('pause').querySelector('svg').innerHTML=S&&S.paused?PIC.play:PIC.pause;$('pause').setAttribute('aria-label',S&&S.paused?'Resume':'Pause')}
+function pause(){if(!S||S.done||busy)return;S.paused=true;cover('Paused',true);pauseIcon();save()}
+function resume(){S.paused=false;uncover();pauseIcon();render()}
 $('pause').onclick=()=>S?.paused?resume():pause();
 $('coverBtn').onclick=resume;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
