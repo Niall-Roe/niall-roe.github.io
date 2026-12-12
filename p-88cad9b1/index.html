@@ -502,7 +502,7 @@ $('statsClose').onclick=()=>sheet('stats',false);
 
 // ---------- online saving (Google Apps Script; see setup notes) ----------
 const API='';   // web app URL, filled in at deploy
-const PKEY='';  // shared key, must match the script
+const PKEY='3a3c96f29191a277';  // shared key, must match the script
 const online=()=>!!API;
 let pid=null;try{pid=localStorage.getItem('sudoku-pid')}catch(e){}
 if(!pid){pid=(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)).slice(0,8).toUpperCase();try{localStorage.setItem('sudoku-pid',pid)}catch(e){}}
