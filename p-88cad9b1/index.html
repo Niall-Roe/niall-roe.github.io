@@ -57,8 +57,8 @@ main{max-width:960px;margin:0 auto;padding:4px max(16px,env(safe-area-inset-left
 @media(min-width:820px){#pad{grid-template-columns:repeat(3,1fr);gap:8px}}
 #pad button{background:var(--btn);border-radius:10px;font-size:26px;font-weight:600;aspect-ratio:3/4;display:grid;position:relative;padding:0}
 @media(min-width:820px){#pad button{aspect-ratio:auto;height:72px;font-size:32px}}
-@media(max-width:819px){#pad button small{display:none}#pad{gap:5px}#pad button{aspect-ratio:auto;height:56px;font-size:28px}}
-@media(max-width:600px){header,main,.bar{padding-left:10px;padding-right:10px}main{gap:12px}.side{gap:10px}.mode button{min-height:40px}.tools button{min-height:50px;padding:4px 0}.bar{padding-bottom:6px}}
+@media(max-width:819px){#pad button small{display:none}#pad{grid-template-columns:repeat(5,1fr);gap:6px}#pad button{aspect-ratio:auto;height:50px;font-size:28px}}
+@media(max-width:600px){header,main,.bar{padding-left:10px;padding-right:10px}header{padding-top:6px;padding-bottom:6px}h1{font-size:22px}.tabs button{min-height:34px;padding:6px 10px}main{gap:10px;padding-bottom:12px}.side{gap:8px}.mode button{min-height:34px}.tools button{min-height:48px;padding:2px 0}.bar{padding-bottom:4px;font-size:14px}.bar button{min-height:28px}#pad button{height:46px}}
 #pad button:active{background:var(--btn2)}
 #pad button b{place-self:center;font-weight:600}
 #pad button{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}
@@ -114,6 +114,7 @@ textarea{width:100%;min-height:120px;font:16px/1.4 inherit;font-family:inherit;c
 .stat{display:flex;gap:24px;margin:8px 0 20px}
 .stat b{display:block;font-size:30px}
 .stat span{color:var(--soft);font-size:14px}
+@media(max-width:600px){.bar{padding-top:0;padding-bottom:2px}.bar button{min-height:30px}.meta .icon{width:40px;height:40px}.tabs{padding:3px}}
 @media(prefers-reduced-motion:no-preference){.c{transition:background .08s}}
 </style>
 </head>
@@ -169,7 +170,7 @@ textarea{width:100%;min-height:120px;font:16px/1.4 inherit;font-family:inherit;c
     <label>Show mistakes as I go<input type="checkbox" id="pMist"></label>
     <label>Remove notes when a number is placed<input type="checkbox" id="pClean" checked></label>
     <label>Highlight row, column and box<input type="checkbox" id="pPeer" checked></label>
-    <label>Highlight matching numbers<input type="checkbox" id="pSame" checked></label>
+    <label>Highlight matching numbers<input type="checkbox" id="pSame"></label>
     <label>Show timer<input type="checkbox" id="pTime" checked></label>
   </div>
   <div class="fbrow"><button id="menuClose">Done</button></div>
@@ -244,6 +245,26 @@ function eliminate(g,cand){
     for(let a=0;a<ps.length;a++)for(let b=a+1;b<ps.length;b++)if(cand[ps[a]]===cand[ps[b]])rm(u.filter(i=>i!==ps[a]&&i!==ps[b]),cand[ps[a]]);}
   return any;
 }
+// harder techniques: hidden pairs, naked triples, X-wing
+function eliminate3(g,cand){
+  let any=false;
+  const rm=(cells,m)=>{for(const i of cells)if(!g[i]&&cand[i]&m){cand[i]&=~m;any=true}};
+  for(const u of UNITS){const pos={};
+    for(let d=1;d<=9;d++){const cs=u.filter(i=>!g[i]&&cand[i]>>d&1);if(cs.length===2)pos[d]=cs}
+    const ds=Object.keys(pos).map(Number);
+    for(let a=0;a<ds.length;a++)for(let b=a+1;b<ds.length;b++){const A=pos[ds[a]],B=pos[ds[b]];
+      if(A[0]===B[0]&&A[1]===B[1]){const keep=(1<<ds[a])|(1<<ds[b]);for(const i of A)if(cand[i]&~keep){cand[i]&=keep;any=true}}}}
+  for(const u of UNITS){const cs=u.filter(i=>!g[i]&&pop(cand[i])>=2&&pop(cand[i])<=3);
+    for(let a=0;a<cs.length;a++)for(let b=a+1;b<cs.length;b++)for(let c=b+1;c<cs.length;c++){
+      const m=cand[cs[a]]|cand[cs[b]]|cand[cs[c]];if(pop(m)===3){const t=[cs[a],cs[b],cs[c]];rm(u.filter(i=>!t.includes(i)),m)}}}
+  for(let d=1;d<=9;d++){const m=1<<d;
+    for(const t of[0,1]){const lines=[];
+      for(let k=0;k<9;k++){const u=UNITS[t*9+k],ps=[];u.forEach((i,x)=>{if(!g[i]&&cand[i]&m)ps.push(x)});lines.push(ps)}
+      for(let a=0;a<9;a++)for(let b=a+1;b<9;b++){const A=lines[a],B=lines[b];
+        if(A.length===2&&B.length===2&&A[0]===B[0]&&A[1]===B[1])
+          for(const x of A)rm(UNITS[(1-t)*9+x].filter(i=>(t?COL(i):ROW(i))!==a&&(t?COL(i):ROW(i))!==b),m)}}}
+  return any;
+}
 // find one logical step from position g with candidate masks cand
 function single(g,cand){
   for(let i=0;i<81;i++)if(!g[i]&&pop(cand[i])===1)return{i,d:bits(cand[i])[0],why:'cell'};
@@ -253,24 +274,27 @@ function single(g,cand){
   return null;
 }
 function logic(p,level){
-  const g=p.slice(),cand=candsOf(g);let hard=false;
+  const g=p.slice(),cand=candsOf(g);let hard=false,n2=0,n3=0;
   for(;;){
-    if(g.every(Boolean))return{solved:true,hard};
+    if(g.every(Boolean))return{solved:true,hard,n2,n3};
     for(let i=0;i<81;i++)if(!g[i]&&!cand[i])return{solved:false};
     const s=single(g,cand);
     if(s){g[s.i]=s.d;cand[s.i]=0;for(const j of PEERS[s.i])cand[j]&=~(1<<s.d);continue}
-    if(level>1&&eliminate(g,cand)){hard=true;continue}
+    if(level>1&&eliminate(g,cand)){hard=true;n2++;continue}
+    if(level>2&&eliminate3(g,cand)){hard=true;n3++;continue}
     return{solved:false};
   }
 }
-const grade=p=>logic(p,1).solved?1:logic(p,2).solved?2:3;
+const grade=p=>logic(p,1).solved?1:logic(p,2).solved?2:logic(p,3).solved?3:4;
+// hard: needs a hidden pair, triple or X-wing, or several rounds of pairs and pointing
+const tough=p=>{const r=logic(p,3);return r.solved&&(r.n3>0||r.n2>=4)};
 function generate(diff,seed){
   rnd=seed?seeded(seed):Math.random;
   try{return gen(diff)}finally{rnd=Math.random}
 }
 function gen(diff){
-  let last=null;
-  for(let at=0;at<80;at++){
+  let last=null,best=null,bs=-1;const t0=Date.now();
+  for(let at=0;at<(diff==='hard'?600:80);at++){
     const sol=search(Array(81).fill(0),1,true).sol,p=sol.slice();
     const target=diff==='easy'?36+(rnd()*4|0):0;
     let clues=81;
@@ -278,20 +302,20 @@ function gen(diff){
       const j=80-i,k=i===j?1:2;if(clues-k<target)continue;
       const a=p[i],b=p[j];p[i]=0;p[j]=0;
       let ok=search(p,2).n===1;
-      if(ok){const gr=grade(p);ok=diff==='hard'?gr<=2:gr===1}
+      if(ok){const gr=grade(p);ok=diff==='hard'?gr<=3:gr===1}
       if(ok)clues-=k;else{p[i]=a;p[j]=b}
     }
     last={puzzle:p,solution:sol};
-    if(diff==='hard'&&grade(p)!==2)continue;
+    if(diff==='hard'&&!tough(p)){const r=logic(p,3),sc=r.solved?r.n3*10+r.n2:-1;if(sc>bs){bs=sc;best=last}if(Date.now()-t0>4000)break;continue}
     return last;
   }
-  return last;
+  return best||last;
 }
 
 // ---------- state ----------
 const KEY='sudoku-v1';
-let store={cur:'easy',kind:{easy:'daily',medium:'daily',hard:'daily'},games:{},history:[],savedAt:0,prefs:{mist:false,clean:true,peer:true,same:true,time:true}};
-const adopt=s=>{if(s&&s.games)store={...store,...s,kind:{...store.kind,...s.kind},prefs:{...store.prefs,...s.prefs},history:s.history||[]}};
+let store={cur:'easy',kind:{easy:'daily',medium:'daily',hard:'daily'},games:{},history:[],savedAt:0,prefs:{mist:false,clean:true,peer:true,same:false,time:true,v:2}};
+const adopt=s=>{if(s&&s.games&&!(s.prefs&&s.prefs.v>=2))s.prefs={...(s.prefs||{}),same:false,v:2};if(s&&s.games)store={...store,...s,kind:{...store.kind,...s.kind},prefs:{...store.prefs,...s.prefs},history:s.history||[]}};
 try{adopt(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const slotOf=diff=>store.kind[diff]==='daily'?`d:${today()}:${diff}`:`x:${diff}`;
@@ -418,11 +442,11 @@ function hint(){
   let s=single(g,cand);
   if(s&&sel>=0){for(let i of[sel,...PEERS[sel]]){if(!g[i]&&pop(cand[i])===1){s={i,d:bits(cand[i])[0],why:'cell'};break}}}
   let extra=false;
-  if(!s){for(let k=0;k<20&&!s&&eliminate(g,cand);k++)s=single(g,cand);extra=!!s}
+  if(!s){for(let k=0;k<30&&!s&&(eliminate(g,cand)||eliminate3(g,cand));k++)s=single(g,cand);extra=!!s}
   if(!s){if(sel>=0&&!S.vals[sel]){const i=sel;return msg('No simple step is left from here. You can reveal this square.',[['Reveal it',()=>{S.hints++;place(i,S.sol[i],true);hideMsg()},1],['Close',hideMsg]])}
     return msg('No simple step is left from here. Select an empty square to reveal it.',[['Close',hideMsg]])}
   const {i,d,why}=s;sel=i;render();
-  const text=extra?`Rule out some candidates first (a pair, or a number confined to one line of a box). Then only ${d} fits in ${NAME(i)}.`
+  const text=extra?`Rule out some candidates first (with a pair, a triple, an X-wing, or a number confined to one line of a box). Then only ${d} fits in ${NAME(i)}.`
     :why==='cell'?`Only ${d} fits in ${NAME(i)}: every other number is already in its row, column or box.`
     :`In this ${why}, ${d} can only go in ${NAME(i)}.`;
   msg(text,[[`Place ${d}`,()=>{S.hints++;place(i,d,false);hideMsg()},1],['Close',hideMsg]]);
