@@ -90,7 +90,7 @@ main{max-width:960px;margin:0 auto;padding:4px max(16px,env(safe-area-inset-left
 .week div{text-align:center;font-size:12px;color:var(--soft)}
 .week i{display:block;height:44px;border-radius:8px;background:var(--btn);margin-bottom:4px;position:relative;overflow:hidden}
 .week i u{position:absolute;left:0;right:0;bottom:0;background:var(--acc)}
-@media(max-width:600px){.tabs{order:3;width:100%}.tabs button{flex:1}header{row-gap:8px}}
+@media(max-width:600px){.tabs{order:3;width:100%}.tabs button{flex:1;padding-left:4px!important;padding-right:4px!important}header{row-gap:8px}}
 .keys{color:var(--soft);font-size:13px;margin:0}
 @media(max-width:819px){.keys{display:none}}
 .sheet{position:fixed;inset:0;background:#0007;display:none;align-items:end;justify-content:center;z-index:9}
@@ -125,6 +125,7 @@ textarea{width:100%;min-height:120px;font:16px/1.4 inherit;font-family:inherit;c
     <button id="t-easy" data-v="easy">Easy</button>
     <button id="t-medium" data-v="medium">Medium</button>
     <button id="t-hard" data-v="hard">Hard</button>
+    <button id="t-expert" data-v="expert">Expert</button>
   </nav>
   <div class="meta">
     <span id="timer">0:00</span>
@@ -287,14 +288,17 @@ function logic(p,level){
 }
 const grade=p=>logic(p,1).solved?1:logic(p,2).solved?2:logic(p,3).solved?3:4;
 // hard: needs a hidden pair, triple or X-wing, or several rounds of pairs and pointing
-const tough=p=>{const r=logic(p,3);return r.solved&&(r.n3>0||r.n2>=4)};
+const tough=p=>{const r=logic(p,3);return r.solved&&(r.n3>=2||r.n3>=1&&r.n2>=3)};
+// expert: beyond pairs, triples and X-wings (needs chains or trial)
+const expert=p=>!logic(p,3).solved;
 function generate(diff,seed){
   rnd=seed?seeded(seed):Math.random;
   try{return gen(diff)}finally{rnd=Math.random}
 }
 function gen(diff){
   let last=null,best=null,bs=-1;const t0=Date.now();
-  for(let at=0;at<(diff==='hard'?600:80);at++){
+  const deep=diff==='hard'||diff==='expert';
+  for(let at=0;at<(deep?600:80);at++){
     const sol=search(Array(81).fill(0),1,true).sol,p=sol.slice();
     const target=diff==='easy'?36+(rnd()*4|0):0;
     let clues=81;
@@ -302,10 +306,11 @@ function gen(diff){
       const j=80-i,k=i===j?1:2;if(clues-k<target)continue;
       const a=p[i],b=p[j];p[i]=0;p[j]=0;
       let ok=search(p,2).n===1;
-      if(ok){const gr=grade(p);ok=diff==='hard'?gr<=3:gr===1}
+      if(ok&&diff!=='expert'){const gr=grade(p);ok=diff==='hard'?gr<=3:gr===1}
       if(ok)clues-=k;else{p[i]=a;p[j]=b}
     }
     last={puzzle:p,solution:sol};
+    if(diff==='expert'&&!expert(p)){const r=logic(p,3),sc=r.n3*10+r.n2;if(sc>bs){bs=sc;best=last}if(Date.now()-t0>6000)break;continue}
     if(diff==='hard'&&!tough(p)){const r=logic(p,3),sc=r.solved?r.n3*10+r.n2:-1;if(sc>bs){bs=sc;best=last}if(Date.now()-t0>4000)break;continue}
     return last;
   }
@@ -314,7 +319,7 @@ function gen(diff){
 
 // ---------- state ----------
 const KEY='sudoku-v1';
-let store={cur:'easy',kind:{easy:'daily',medium:'daily',hard:'daily'},games:{},history:[],savedAt:0,prefs:{mist:false,clean:true,peer:true,same:false,time:true,v:2}};
+let store={cur:'easy',kind:{easy:'daily',medium:'daily',hard:'daily',expert:'daily'},games:{},history:[],savedAt:0,prefs:{mist:false,clean:true,peer:true,same:false,time:true,v:2}};
 const adopt=s=>{if(s&&s.games&&!(s.prefs&&s.prefs.v>=2))s.prefs={...(s.prefs||{}),same:false,v:2};if(s&&s.games)store={...store,...s,kind:{...store.kind,...s.kind},prefs:{...store.prefs,...s.prefs},history:s.history||[]}};
 try{adopt(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -526,7 +531,7 @@ function renderStats(){
   const H=store.history,ok=H.filter(h=>!h.rev);
   const playedToday=H.filter(h=>dayKey(h.at)===today()).length;
   let html=`<div class="grid4"><div><b>${ok.length}</b><span>Solved</span></div><div><b>${streak()}</b><span>Day streak</span></div><div><b>${best()}</b><span>Best streak</span></div><div><b>${playedToday}</b><span>Today</span></div></div>`;
-  for(const d of['easy','medium','hard']){
+  for(const d of['easy','medium','hard','expert']){
     const L=ok.filter(h=>h.diff===d),t=L.map(h=>h.time),clean=L.filter(h=>!h.hints&&!h.mist).length;
     const avg=t.length?Math.round(t.reduce((a,b)=>a+b,0)/t.length):0;
     html+=`<h3 class="lv">${LEVEL(d)}</h3><div class="lvrow"><div><b>${L.length}</b>solved</div><div><b>${t.length?fmt(Math.min(...t)):'–'}</b>best time</div><div><b>${t.length?fmt(avg):'–'}</b>average</div><div><b>${clean}</b>no hints or mistakes</div></div>`;
