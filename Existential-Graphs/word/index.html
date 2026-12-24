@@ -1,0 +1,2565 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Existential Graphs</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+:root{--bg:#fff;--fg:#222;--mut:#666;--line:#c8c8c8;--acc:#2b579a}
+@media(prefers-color-scheme:dark){:root{--bg:#262626;--fg:#eee;--mut:#aaa;--line:#555;--acc:#8ab4f8}}
+*{box-sizing:border-box}body{margin:0;padding:14px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,sans-serif}
+label.t{display:block;font-weight:600;margin:0 0 5px}textarea{width:100%;min-height:92px;font:15px/1.5 Menlo,monospace;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}button,select{font:inherit;min-height:34px;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+button.go{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:600}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#see{border:1px solid var(--line);border-radius:6px;background:#fff;min-height:110px;padding:10px;overflow:auto;text-align:center}#see svg{max-width:100%;height:auto}
+#msg{min-height:21px;margin:8px 0;color:var(--mut)}#msg.bad{color:#c0392b}@media(prefers-color-scheme:dark){#msg.bad{color:#ff8a7a}}
+.row label{display:flex;gap:6px;align-items:center}details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer}td{padding:3px 10px 3px 0;vertical-align:top}td:first-child{font-family:Menlo,monospace;white-space:nowrap}
+</style></head><body>
+<label class="t" for="src">Graph</label>
+<textarea id="src" spellcheck="false" autocapitalize="off" autocorrect="off">( man[x] ( mortal[x] ) )</textarea>
+<div class="row"><select id="kind" aria-label="How it is written"><option value="eg">Linear notation</option><option value="fol">Ordinary logic</option></select><button id="take">Use selected text</button></div>
+<div id="see" aria-label="Preview"></div><div id="msg" role="status"></div>
+<div class="row"><label><input type="checkbox" id="shade" checked>Shading</label><label><input type="checkbox" id="nums" checked>Numbered lines</label><label>Size <select id="size"><option value="0.75">Small</option><option value="1" selected>Medium</option><option value="1.35">Large</option></select></label></div>
+<div class="row"><button class="go" id="put">Insert</button><button id="swap" hidden>Replace selected graph</button></div>
+<details><summary>Notation</summary><table><tr><td>P Q</td><td>both on one area</td></tr><tr><td>( P )</td><td>P inside a cut</td></tr><tr><td>{ P | Q }</td><td>scroll: if P, then Q</td></tr><tr><td>man[x]</td><td>a word with a line</td></tr><tr><td>loves[x,y]</td><td>a word with two lines</td></tr><tr><td>*x</td><td>a line on this area</td></tr><tr><td>x~y</td><td>two lines joined</td></tr><tr><td>"is wise"[x]</td><td>words with spaces</td></tr></table></details>
+<script>"use strict";
+/* ============================================================================
+   EG CORE — data model for Peirce's existential graphs
+   Follows Roberts (1973), The Existential Graphs of Charles S. Peirce,
+   Ch. 3 (Alpha), Ch. 4 (Beta), Appendix 3 (conventions C1-C9, rules R1-R5).
+
+   A graph is a store of:
+     areas  — the sheet of assertion (root) and the area of every cut
+     nodes  — cuts and spots, each living on exactly one area
+     lns    — "line nodes": points of a line of identity, each on one area
+     edges  — segments joining line nodes. An edge joins two line nodes on the
+              same area, or a line node on area A to a line node on the area of
+              a cut that lies on A (C9: the crossing point counts as outside).
+   ========================================================================== */
+
+let __uid = 0;
+const uid = (p) => p + (++__uid);
+function resetUid(n){ __uid = n||0; }
+
+function newGraph(){
+  const g = { areas:{}, nodes:{}, lns:{}, edges:{}, root:null };
+  g.root = mkArea(g, null);
+  return g;
+}
+function mkArea(g, cutId){
+  const id = uid('a');
+  g.areas[id] = { id, cut: cutId, items: [], lns: [] };
+  return id;
+}
+function addCut(g, areaId){
+  const id = uid('c');
+  const inner = mkArea(g, id);
+  g.nodes[id] = { k:'cut', id, area: areaId, inner };
+  g.areas[areaId].items.push(id);
+  return id;
+}
+function addSpot(g, areaId, name, nhooks){
+  const id = uid('s');
+  const hooks = [];
+  for (let i=0;i<(nhooks||0);i++) hooks.push(addLn(g, areaId));
+  g.nodes[id] = { k:'spot', id, area: areaId, name, hooks };
+  g.areas[areaId].items.push(id);
+  return id;
+}
+function addLn(g, areaId){
+  const id = uid('n');
+  g.lns[id] = { id, area: areaId };
+  g.areas[areaId].lns.push(id);
+  return id;
+}
+function addEdge(g, a, b){
+  if (a === b) return null;
+  for (const e of Object.values(g.edges))
+    if ((e.a===a&&e.b===b)||(e.a===b&&e.b===a)) return e.id;
+  const id = uid('e');
+  g.edges[id] = { id, a, b };
+  return id;
+}
+
+/* --- structural queries -------------------------------------------------- */
+
+// The area on which a cut sits (its "place"), or null for the root.
+function placeOf(g, areaId){
+  const a = g.areas[areaId];
+  if (!a || !a.cut) return null;
+  return g.nodes[a.cut].area;
+}
+// Depth of an area = number of cuts enclosing it. Root = 0.
+function depthOf(g, areaId){
+  let d = 0, cur = areaId;
+  while (g.areas[cur] && g.areas[cur].cut){ d++; cur = g.nodes[g.areas[cur].cut].area; }
+  return d;
+}
+const evenlyEnclosed = (g,areaId) => depthOf(g,areaId) % 2 === 0;
+const oddlyEnclosed  = (g,areaId) => depthOf(g,areaId) % 2 === 1;
+
+// Chain of areas from the root down to areaId, inclusive.
+function areaPath(g, areaId){
+  const out = []; let cur = areaId;
+  while (cur){ out.unshift(cur); cur = placeOf(g, cur); }
+  return out;
+}
+// Does area `anc` contain area `d` (reflexively)? Roberts' relation {anc} ⊇ {d}.
+function contains(g, anc, d){
+  let cur = d;
+  while (cur){ if (cur === anc) return true; cur = placeOf(g, cur); }
+  return false;
+}
+// Every area lying inside a node (for a cut, its own area and all below).
+function areasUnder(g, areaId, acc){
+  acc = acc || [];
+  acc.push(areaId);
+  for (const id of g.areas[areaId].items)
+    if (g.nodes[id].k === 'cut') areasUnder(g, g.nodes[id].inner, acc);
+  return acc;
+}
+function nodesUnder(g, areaId, acc){
+  acc = acc || [];
+  for (const id of g.areas[areaId].items){
+    acc.push(id);
+    if (g.nodes[id].k === 'cut') nodesUnder(g, g.nodes[id].inner, acc);
+  }
+  return acc;
+}
+
+/* --- edges incident on a line node --------------------------------------- */
+function edgesAt(g, lnId){
+  return Object.values(g.edges).filter(e => e.a===lnId || e.b===lnId);
+}
+function neighbours(g, lnId){
+  return edgesAt(g, lnId).map(e => e.a===lnId ? e.b : e.a);
+}
+
+/* Global connected components of the ligature graph. These are the visible
+   "ligatures" — Roberts p.49: the totality of lines of identity that join one
+   another. Used for drawing, NOT for reading (see readArea). */
+function ligatures(g){
+  const seen = new Set(), comps = [];
+  for (const id of Object.keys(g.lns)){
+    if (seen.has(id)) continue;
+    const comp = [], stack = [id]; seen.add(id);
+    while (stack.length){
+      const v = stack.pop(); comp.push(v);
+      for (const w of neighbours(g, v)) if (!seen.has(w)){ seen.add(w); stack.push(w); }
+    }
+    comps.push(comp);
+  }
+  return comps;
+}
+// The least enclosed area a ligature reaches — Roberts p.51, the "principal
+// secret": a line is as much enclosed as its least enclosed part.
+function ligatureHome(g, comp){
+  let best = null, bd = Infinity;
+  for (const n of comp){
+    const d = depthOf(g, g.lns[n].area);
+    if (d < bd){ bd = d; best = g.lns[n].area; }
+  }
+  return best;
+}
+
+/* --- deep copy ----------------------------------------------------------- */
+function cloneGraph(g){
+  const h = { areas:{}, nodes:{}, lns:{}, edges:{}, root:g.root };
+  for (const k in g.areas) h.areas[k] = { id:g.areas[k].id, cut:g.areas[k].cut,
+    items:g.areas[k].items.slice(), lns:g.areas[k].lns.slice() };
+  for (const k in g.nodes){
+    const n = g.nodes[k];
+    h.nodes[k] = n.k==='cut' ? {k:'cut',id:n.id,area:n.area,inner:n.inner,scroll:n.scroll}
+                             : {k:'spot',id:n.id,area:n.area,name:n.name,hooks:n.hooks.slice()};
+  }
+  for (const k in g.lns) h.lns[k] = { id:g.lns[k].id, area:g.lns[k].area };
+  for (const k in g.edges) h.edges[k] = { id:g.edges[k].id, a:g.edges[k].a, b:g.edges[k].b };
+  return h;
+}
+
+/* --- deletion ------------------------------------------------------------ */
+function removeLn(g, lnId){
+  for (const e of Object.values(g.edges))
+    if (e.a===lnId || e.b===lnId) delete g.edges[e.id];
+  const a = g.areas[g.lns[lnId].area];
+  if (a) a.lns = a.lns.filter(x => x!==lnId);
+  delete g.lns[lnId];
+}
+function removeNode(g, nodeId){
+  const n = g.nodes[nodeId];
+  if (!n) return;
+  if (n.k === 'cut'){
+    for (const child of g.areas[n.inner].items.slice()) removeNode(g, child);
+    for (const l of g.areas[n.inner].lns.slice()) removeLn(g, l);
+    delete g.areas[n.inner];
+  } else {
+    /* A hook is a point of a line of identity, and erasing the spot does not
+       erase the line. Where the hook is a junction — two or more points of the
+       line meet at it — taking it away would sever the ligature and change
+       what the rest of the graph says, which is not what erasing one spot
+       does. Such a hook is left behind as an ordinary point of the line; a
+       hook with nothing or one thing on it goes with the spot, since dropping
+       it disconnects nothing. */
+    for (const h of n.hooks){
+      if (g.lns[h] && neighbours(g, h).length >= 2) continue;
+      removeLn(g, h);
+    }
+  }
+  const a = g.areas[n.area];
+  if (a) a.items = a.items.filter(x => x!==nodeId);
+  delete g.nodes[nodeId];
+}
+
+/* --- is the graph purely Alpha? ------------------------------------------ */
+function isAlpha(g){
+  return Object.keys(g.lns).length === 0;
+}
+
+/* ============================================================================
+   PARSER for ordinary logical notation.
+   AST nodes: {t:'atom',name,args:[]} {t:'eq',l,r} {t:'not',a}
+              {t:'and',xs} {t:'or',xs} {t:'imp',a,b} {t:'iff',a,b}
+              {t:'ex',v,a} {t:'all',v,a}
+   ========================================================================== */
+
+const SYN = {
+  not:  ['~','¬','!'],
+  and:  ['&','∧','·','•'],
+  or:   ['|','∨','+'],
+  imp:  ['->','=>','⊃','→'],
+  iff:  ['<->','<=>','≡','↔'],
+  all:  ['∀'],
+  ex:   ['∃']
+};
+
+function tokenize(src){
+  const T = []; let i = 0;
+  const s = src;
+  const isIdStart = c => /[A-Za-z_]/.test(c);
+  const isId = c => /[A-Za-z0-9_']/.test(c);
+  while (i < s.length){
+    const c = s[i];
+    if (/\s/.test(c)){ i++; continue; }
+    // multi-char operators first
+    let matched = false;
+    for (const [k, list] of Object.entries(SYN)){
+      for (const op of list.slice().sort((a,b)=>b.length-a.length)){
+        if (s.startsWith(op, i)){ T.push({t:k, s:op, i}); i += op.length; matched = true; break; }
+      }
+      if (matched) break;
+    }
+    if (matched) continue;
+    if (s.startsWith('<->', i)){ T.push({t:'iff', i}); i+=3; continue; }
+    if (c === '(' || c === '['){ T.push({t:'(', i}); i++; continue; }
+    if (c === ')' || c === ']'){ T.push({t:')', i}); i++; continue; }
+    if (c === ','){ T.push({t:',', i}); i++; continue; }
+    if (c === '='){ T.push({t:'=', i}); i++; continue; }
+    if (c === '⊥' || c === '⊤'){ T.push({t:'lit', v:c, i}); i++; continue; }
+    if (c === '"'){
+      const j = s.indexOf('"', i+1);
+      if (j < 0) throw new ParseError('Unclosed quotation mark.', i);
+      T.push({t:'str', v: s.slice(i+1, j), i}); i = j+1; continue;
+    }
+    if (c === '-' && s[i+1] !== '>'){ T.push({t:'not', s:'-', i}); i++; continue; }
+    if (isIdStart(c)){
+      let j = i; while (j < s.length && isId(s[j])) j++;
+      T.push({t:'id', v: s.slice(i,j), i}); i = j; continue;
+    }
+    throw new ParseError('Unexpected character ' + JSON.stringify(c), i);
+  }
+  T.push({t:'eof', i: s.length});
+  return T;
+}
+
+function ParseError(msg, at){ this.message = msg; this.at = at; this.name='ParseError'; }
+ParseError.prototype = Object.create(Error.prototype);
+
+// Word forms recognised as operators / quantifiers.
+const WORD = {
+  not:'not', NOT:'not',
+  and:'and', AND:'and',
+  or:'or', OR:'or', v:'or',
+  implies:'imp', IMPLIES:'imp',
+  iff:'iff', IFF:'iff',
+  all:'all', ALL:'all', forall:'all', every:'all', A:'all',
+  exists:'ex', EXISTS:'ex', some:'ex', E:'ex'
+};
+
+function parseFormula(src){
+  const T = tokenize(src);
+  let p = 0;
+  const peek = () => T[p];
+  const at = k => T[p].t === k;
+  const eat = k => { if (!at(k)) throw new ParseError('Expected '+k+' here', T[p].i); return T[p++]; };
+  const isWord = w => T[p].t==='id' && WORD[T[p].v] === w;
+
+  function formula(){ return iff(); }
+
+  function iff(){
+    let a = imp();
+    while (at('iff') || isWord('iff')){ p++; a = {t:'iff', a, b: imp()}; }
+    return a;
+  }
+  function imp(){
+    const a = or();
+    if (at('imp') || isWord('implies')){ p++; return {t:'imp', a, b: imp()}; } // right assoc
+    return a;
+  }
+  function or(){
+    const xs = [and()];
+    while (at('or') || isWord('or')){ p++; xs.push(and()); }
+    return xs.length===1 ? xs[0] : {t:'or', xs};
+  }
+  function and(){
+    const xs = [unary()];
+    while (at('and') || isWord('and')){ p++; xs.push(unary()); }
+    return xs.length===1 ? xs[0] : {t:'and', xs};
+  }
+  // Quantifier written solid: Ax, Ex, A x, exists x, ∀x …
+  const QLET = /^([AE])([a-z][0-9]?'?)$/;
+  const QWORD = { all:'all', All:'all', ALL:'all', forall:'all', Forall:'all',
+                  every:'all', A:'all',
+                  exists:'ex', Exists:'ex', EXISTS:'ex', some:'ex', Some:'ex', E:'ex' };
+
+  function unary(){
+    if (at('not')){ p++; return {t:'not', a: unary()}; }
+    if (T[p].t==='id' && T[p].v==='not'){ p++; return {t:'not', a: unary()}; }
+    // ∀ / ∃ glyph followed by variables
+    if (at('all') || at('ex')){
+      const kind = T[p].t; p++;
+      const vs = varList();
+      return vs.reduceRight((acc,v)=>({t:kind, v, a:acc}), unary());
+    }
+    if (T[p].t === 'id'){
+      const w = T[p].v;
+      // "Ax", "Ey" — quantifier letter fused to its variable
+      const m = QLET.exec(w);
+      if (m){
+        const kind = m[1]==='A' ? 'all' : 'ex';
+        p++;
+        return {t:kind, v:m[2], a: unary()};
+      }
+      // "forall x", "exists x, y", "A x"
+      if (QWORD[w] && T[p+1] && T[p+1].t==='id' && /^[a-z]/.test(T[p+1].v)
+          && !QLET.test(T[p+1].v)){
+        const kind = QWORD[w]; p++;
+        const vs = varList();
+        return vs.reduceRight((acc,v)=>({t:kind, v, a:acc}), unary());
+      }
+    }
+    return primary();
+  }
+  function varList(){
+    const vs = [];
+    for(;;){
+      const tk = eat('id');
+      if (!/^[a-z]/.test(tk.v))
+        throw new ParseError('A quantified variable must start with a lowercase letter; got "'+tk.v+'".', tk.i);
+      vs.push(tk.v);
+      if (at(',')){ p++; continue; }
+      if (at('id') && /^[a-z][0-9]?'?$/.test(T[p].v)) continue;
+      break;
+    }
+    return vs;
+  }
+  function primary(){
+    if (at('lit')){ const tk = T[p++]; return { t: tk.v === '⊥' ? 'false' : 'true' }; }
+    if (at('id') && /^(absurd|falsum|contradiction)$/i.test(T[p].v)){ p++; return {t:'false'}; }
+    if (at('id') && /^(tautology|blank)$/i.test(T[p].v)){ p++; return {t:'true'}; }
+    if (at('(')){
+      // "(x)Fx" — the classical universal prefix
+      if (T[p+1] && T[p+1].t==='id' && /^[a-z][0-9]?'?$/.test(T[p+1].v)
+          && T[p+2] && T[p+2].t===')'){
+        const v = T[p+1].v; p += 3;
+        return {t:'all', v, a: unary()};
+      }
+      // "(Ex)Fx", "(∃x)Fx"
+      {
+        const save = p; p++;
+        let kind = null;
+        if (at('ex')||at('all')){ kind = T[p].t; p++; }
+        else if (T[p].t==='id'){
+          const m = QLET.exec(T[p].v);
+          if (m){ // "(Ex)"
+            kind = m[1]==='A'?'all':'ex';
+            p++;
+            if (at(')')){ p++; return {t:kind, v:m[2], a: unary()}; }
+            p = save;
+          } else if (QWORD[T[p].v]){ kind = QWORD[T[p].v]; p++; }
+        }
+        if (kind && at('id') && /^[a-z]/.test(T[p].v)){
+          const vs = varList();
+          if (at(')')){ p++; return vs.reduceRight((acc,v)=>({t:kind,v,a:acc}), unary()); }
+        }
+        p = save;
+      }
+      p++; const f = formula(); eat(')'); return f;
+    }
+    if (at('str')){
+      const tk = T[p++];
+      let args = [];
+      if (at('(')){
+        p++;
+        if (!at(')')){ for(;;){ const a = eat('id'); args.push(a.v); if (at(',')){p++;continue;} break; } }
+        eat(')');
+      }
+      return {t:'atom', name: tk.v, args};
+    }
+    if (at('id')){
+      const tk = T[p++];
+      let name = tk.v, args = [];
+      if (at('(')){
+        p++;
+        if (!at(')')){
+          for(;;){ const a = eat('id'); args.push(a.v); if (at(',')){p++;continue;} break; }
+        }
+        eat(')');
+      } else if (/^[A-Z]/.test(name) && name.length > 1){
+        // "Fxy" — a predicate letter followed by its variables
+        const m = /^([A-Z][A-Za-z0-9_]*?)((?:[a-z][0-9]?'?)+)$/.exec(name);
+        if (m) { name = m[1]; args = m[2].match(/[a-z][0-9]?'?/g) || []; }
+      }
+      if (at('=')){
+        p++;
+        const r = eat('id');
+        if (args.length) throw new ParseError('Identity joins two individual terms.', tk.i);
+        return {t:'eq', l:name, r:r.v};
+      }
+      if (/^[a-z]/.test(name) && args.length===0)
+        throw new ParseError('"'+name+'" reads as an individual, not a proposition. '+
+          'Use a capital letter for a predicate, e.g. F'+name+'.', tk.i);
+      return {t:'atom', name, args};
+    }
+    throw new ParseError('Expected a formula here.', T[p].i);
+  }
+
+  const f = formula();
+  if (!at('eof')) throw new ParseError('Unexpected extra input', T[p].i);
+  return f;
+}
+
+/* A rendering that always parses back: spot names are quoted where they must
+   be, and every spot is written with its arguments in brackets. */
+function fmtStrict(a, outerPrec){
+  outerPrec = outerPrec||0;
+  const wrap = (s,p) => p < outerPrec ? '('+s+')' : s;
+  const nm = n => /^[A-Za-z_][A-Za-z0-9_']*$/.test(n) && !/^[AE][a-z][0-9]?'?$/.test(n)
+      ? n : '"'+n+'"';
+  switch(a.t){
+    case 'true':  return '⊤';
+    case 'false': return '⊥';
+    case 'atom':  return a.args.length ? nm(a.name)+'('+a.args.join(',')+')' : nm(a.name);
+    case 'eq':    return a.l+'='+a.r;
+    case 'not':   return '~'+fmtStrict(a.a, 5);
+    case 'and':   return wrap(a.xs.map(x=>fmtStrict(x,4)).join(' & '), 4);
+    case 'or':    return wrap(a.xs.map(x=>fmtStrict(x,3)).join(' | '), 3);
+    case 'imp':   return wrap(fmtStrict(a.a,3)+' -> '+fmtStrict(a.b,2), 2);
+    case 'iff':   return wrap(fmtStrict(a.a,2)+' <-> '+fmtStrict(a.b,2), 1);
+    case 'all':   return wrap('A'+a.v+' '+fmtStrict(a.a,5), 5);
+    case 'ex':    return wrap('E'+a.v+' '+fmtStrict(a.a,5), 5);
+  }
+  return '?';
+}
+
+/* --- pretty-print an AST back to notation --------------------------------- */
+const GL = { not:'¬', and:'∧', or:'∨', imp:'⊃', iff:'≡',
+             all:'∀', ex:'∃' };
+// A spot whose name is an English phrase reads with its hooks in place:
+// "— is a catholic", "— adores —" (Roberts pp. 48-49).
+function spotPhrase(a){
+  if (!a.args.length) return a.name;
+  const phrase = /\s/.test(a.name) || /^[a-z]/.test(a.name);
+  if (!phrase) return a.name+'('+a.args.join(',')+')';
+  if (a.args.length === 1) return a.args[0]+' '+a.name;
+  if (a.args.length === 2) return a.args[0]+' '+a.name+' '+a.args[1];
+  return a.name+'('+a.args.join(',')+')';
+}
+function fmt(a, outerPrec){
+  outerPrec = outerPrec||0;
+  const wrap = (s,p) => p < outerPrec ? '('+s+')' : s;
+  switch(a.t){
+    case 'true':  return '⊤';
+    case 'false': return '⊥';
+    case 'atom': return spotPhrase(a);
+    case 'eq':   return a.l+'='+a.r;
+    case 'not':  return GL.not + fmt(a.a, 5);
+    case 'and':  return wrap(a.xs.map(x=>fmt(x,4)).join(' '+GL.and+' '), 4);
+    case 'or':   return wrap(a.xs.map(x=>fmt(x,3)).join(' '+GL.or+' '), 3);
+    case 'imp':  return wrap(fmt(a.a,3)+' '+GL.imp+' '+fmt(a.b,2), 2);
+    case 'iff':  return wrap(fmt(a.a,2)+' '+GL.iff+' '+fmt(a.b,2), 1);
+    case 'all':  return wrap(GL.all+a.v+' '+fmt(a.a,5), 5);
+    case 'ex':   return wrap(GL.ex+a.v+' '+fmt(a.a,5), 5);
+  }
+  return '?';
+}
+
+/* ============================================================================
+   COMPILE: logical notation -> existential graph.
+   C4: the scroll (two cuts, one inside the other) is the sign of the
+       conditional de inesse.   C5: the cut precisely denies its contents.
+   C3: juxtaposition is conjunction.
+   Universal quantification is ¬∃¬ — Roberts p.51, Fig. 5.
+   ========================================================================== */
+
+function compileFormula(ast, opts){
+  opts = opts || {};
+  const g = newGraph();
+  const notes = [];
+  // binding: variable -> { homeArea, spine: {areaId -> lnId} }
+  const env = Object.create(null);
+
+  // Existentially close free variables at the sheet: EG admits no graph with
+  // an unoccupied hook (Roberts p.49), so a free variable has no rendering.
+  const free = freeVars(ast);
+  for (const v of free){
+    env[v] = mkBinding(g.root, v);
+    notes.push('"'+v+'" occurred free; closed existentially on the sheet of '+
+               'assertion. Peirce allows no graph with an empty hook '+
+               '(Roberts 1973, p. 49), so a free variable cannot be scribed.');
+  }
+
+  function mkBinding(areaId, name){
+    const ln = addLn(g, areaId);
+    return { home: areaId, name, spine: { [areaId]: ln } };
+  }
+  // Get (creating if need be) the point of v's line of identity on `area`,
+  // extending the line inwards through every intervening cut.
+  function spineAt(b, area){
+    if (b.spine[area]) return b.spine[area];
+    const path = areaPath(g, area);
+    const hi = path.indexOf(b.home);
+    if (hi < 0) throw new Error('variable used outside its scope');
+    let prev = b.spine[b.home];
+    for (let i = hi+1; i < path.length; i++){
+      const a = path[i];
+      if (!b.spine[a]){ b.spine[a] = addLn(g, a); addEdge(g, prev, b.spine[a]); }
+      prev = b.spine[a];
+    }
+    return b.spine[area];
+  }
+
+  function comp(a, area){
+    switch (a.t){
+      case 'atom': {
+        const sid = addSpot(g, area, a.name, a.args.length);
+        const sp = g.nodes[sid];
+        a.args.forEach((v, i) => {
+          const b = env[v];
+          if (!b) throw new Error('unbound variable '+v);
+          addEdge(g, sp.hooks[i], spineAt(b, area));
+        });
+        return;
+      }
+      case 'eq': {
+        const bl = env[a.l], br = env[a.r];
+        if (!bl || !br) throw new Error('unbound variable in identity');
+        addEdge(g, spineAt(bl, area), spineAt(br, area));
+        return;
+      }
+      case 'not': compNeg(a.a, area); return;
+      case 'true': return;                                  // the blank sheet (C1)
+      case 'false': addCut(g, area); return;                  // the empty cut (C5)
+      case 'and': a.xs.forEach(x => comp(x, area)); return;
+      case 'or': {
+        // ¬(¬x₁ ∧ ¬x₂ ∧ …)
+        const c = addCut(g, area), inner = g.nodes[c].inner;
+        a.xs.forEach(x => { const d = addCut(g, inner); comp(x, g.nodes[d].inner); });
+        return;
+      }
+      case 'imp': {
+        // the scroll: antecedent on the outer close, consequent on the inner
+        const outer = addCut(g, area), oa = g.nodes[outer].inner;
+        comp(a.a, oa);
+        const loop = addCut(g, oa);
+        g.nodes[outer].scroll = loop;      // C4: this cut is the outer cut of a scroll
+        comp(a.b, g.nodes[loop].inner);
+        return;
+      }
+      case 'iff':
+        comp({t:'imp', a:a.a, b:a.b}, area);
+        comp({t:'imp', a:a.b, b:a.a}, area);
+        return;
+      case 'ex': {
+        const save = env[a.v];
+        env[a.v] = mkBinding(area, a.v);
+        comp(a.a, area);
+        env[a.v] = save;
+        return;
+      }
+      case 'all': {
+        // ¬∃v¬φ : one cut, the line of identity on its area, and the denial of
+        // φ scribed there — which for φ = A ⊃ B gives Peirce's two-cut figure
+        // for 'All A is B' (Roberts p. 52, Fig. 9).
+        const outer = addCut(g, area), oa = g.nodes[outer].inner;
+        const save = env[a.v];
+        env[a.v] = mkBinding(oa, a.v);
+        g.nodes[outer].quant = a.v;
+        compDenial(a.a, oa);
+        env[a.v] = save;
+        return;
+      }
+    }
+    throw new Error('cannot compile node '+a.t);
+  }
+
+  // scribe the denial of `a` on `area`
+  /* The denial that the universal quantifier is built out of.
+
+     "Ax φ" is not a cut the reader wrote; it is a quantifier, and its graph is
+     the figure Peirce draws for it — the scroll with the line of identity
+     running through, ( *x F ( G ) ) for "all F is G" (Roberts p. 52, Fig. 9).
+     Getting there from ¬∃x¬φ means scribing the denial of φ in its tidy form
+     rather than enclosing φ whole, which would leave a double cut inside every
+     universal on the page. This is the rewriting that compNeg used to do for
+     everything, kept for the one place it belongs. */
+  function compDenial(a, area){
+    switch (a.t){
+      case 'false': return;                                // ¬⊥ asserts nothing
+      case 'true': addCut(g, area); return;
+      case 'not': comp(a.a, area); return;
+      case 'imp':                                          // ¬(A ⊃ B) is A and not-B
+        comp(a.a, area);
+        compDenial(a.b, area);
+        return;
+      case 'or':                                           // ¬(A ∨ B) is ¬A and ¬B
+        a.xs.forEach(x => compDenial(x, area));
+        return;
+      case 'all': {                                        // ¬∀v φ is ∃v ¬φ
+        const save = env[a.v];
+        env[a.v] = mkBinding(area, a.v);
+        compDenial(a.a, area);
+        env[a.v] = save;
+        return;
+      }
+      default: {
+        const c = addCut(g, area);
+        comp(a, g.nodes[c].inner);
+        return;
+      }
+    }
+  }
+
+  /* A denial is a cut round whatever is denied, and nothing else.
+
+     The notation is read from the outside in: the "~" is the cut, and what it
+     governs is drawn inside it whole. So "~(Q -> P)" is a cut round the scroll
+     for Q ⊃ P, which is ( ( Q ( P ) ) ), not the graph for Q ∧ ¬P. The two say
+     the same thing, and R5 will take the outer pair off in one step, but that
+     step belongs to the reader and not to the translation. Every case that
+     used to be rewritten on the way in — a denied conditional, a denied
+     disjunction, a denied universal, a denial of a denial — is now simply
+     enclosed. */
+  function compNeg(a, area){
+    const c = addCut(g, area);
+    comp(a, g.nodes[c].inner);
+  }
+
+
+  comp(ast, g.root);
+  return { graph: g, notes };
+}
+
+/* Every point of a spine is a genuine part of the line of identity: it is the
+   outermost such point that fixes whether the line reads 'some' or 'any'
+   (Roberts p.51). So nothing here is pruned. */
+function freeVars(ast, bound, out){
+  bound = bound || new Set(); out = out || [];
+  const add = v => { if (!bound.has(v) && !out.includes(v)) out.push(v); };
+  switch(ast.t){
+    case 'atom': ast.args.forEach(add); break;
+    case 'eq': add(ast.l); add(ast.r); break;
+    case 'not': freeVars(ast.a, bound, out); break;
+    case 'and': case 'or': ast.xs.forEach(x=>freeVars(x,bound,out)); break;
+    case 'imp': case 'iff': freeVars(ast.a,bound,out); freeVars(ast.b,bound,out); break;
+    case 'ex': case 'all': {
+      const b2 = new Set(bound); b2.add(ast.v);
+      freeVars(ast.a, b2, out); break;
+    }
+  }
+  return out;
+}
+
+/* ============================================================================
+   READ: existential graph -> logical notation, endoporeutically.
+   "The interpretation of existential graphs is endoporeutic, that is proceeds
+   inwardly" (Peirce, Ms 650, quoted Roberts p.39 n.13).
+
+   Each area is read as a conjunction; the lines of identity whose outermost
+   part lies on that area contribute the quantifiers, and each cut contributes
+   a negation of the reading of its own area. A line that runs out of an area
+   and back in again therefore lands its two ends in an enclosed area as an
+   identity — which the cut denies. That is how Peirce's "line through an empty
+   cut" (Roberts p.53, Fig. 13) comes out as non-identity.
+   ========================================================================== */
+
+const VARNAMES = ['x','y','z','u','v','w','s','t','p','q','r'];
+
+function readGraph(g){
+  const st = { n: 0 };
+  const ast = readArea(g, g.root, {}, st);
+  return ast;
+}
+function freshVar(st){
+  const i = st.n++;
+  return i < VARNAMES.length ? VARNAMES[i] : 'x'+(i+1);
+}
+
+/* The variable each point of each line carries, as the reading assigns it —
+   so that a diagram can label its hooks with the names that appear in the
+   formula underneath rather than with bare ordinals. Because a line inherits
+   the variable of its least-enclosed part, a ligature keeps one name however
+   many cuts it crosses. */
+function lineVars(g){
+  const st = { n: 0, vars: {} };
+  readArea(g, g.root, {}, st);
+  return st.vars;
+}
+
+function readArea(g, areaId, inherited, st){
+  const area = g.areas[areaId];
+  const lns = area.lns;
+
+  /* 1. components of the line-of-identity graph *on this area* */
+  const parent = {};
+  const find = a => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  const union = (a,b) => { a=find(a); b=find(b); if (a!==b) parent[a]=b; };
+  lns.forEach(l => parent[l] = l);
+  const here = new Set(lns);
+  for (const e of Object.values(g.edges))
+    if (here.has(e.a) && here.has(e.b)) union(e.a, e.b);
+
+  /* 2. assign a variable to each component */
+  const compVars = {};       // root -> variable name
+  const compInherited = {};  // root -> [variables arriving from outside]
+  for (const l of lns){
+    const r = find(l);
+    if (!compInherited[r]) compInherited[r] = [];
+    if (inherited[l] !== undefined && !compInherited[r].includes(inherited[l]))
+      compInherited[r].push(inherited[l]);
+  }
+  const fresh = [], eqs = [];
+  for (const l of lns){
+    const r = find(l);
+    if (compVars[r] !== undefined) continue;
+    const inh = compInherited[r] || [];
+    if (inh.length === 0){ const v = freshVar(st); compVars[r] = v; fresh.push(v); }
+    else {
+      compVars[r] = inh[0];
+      for (let i=1;i<inh.length;i++) eqs.push({t:'eq', l: inh[0], r: inh[i]});
+    }
+  }
+  const varOf = l => compVars[find(l)];
+  if (st.vars) for (const l of lns) st.vars[l] = varOf(l);
+
+  /* 3. conjuncts */
+  const conj = [];
+  for (const id of area.items){
+    const n = g.nodes[id];
+    if (n.k === 'spot'){
+      conj.push({t:'atom', name: n.name, args: n.hooks.map(varOf)});
+    }
+  }
+  conj.push(...eqs);
+  for (const id of area.items){
+    const n = g.nodes[id];
+    if (n.k !== 'cut') continue;
+    // what does this cut inherit? every edge from this area into its area
+    const childInh = {};
+    const inSet = new Set(g.areas[n.inner].lns);
+    for (const e of Object.values(g.edges)){
+      if (here.has(e.a) && inSet.has(e.b)) childInh[e.b] = varOf(e.a);
+      else if (here.has(e.b) && inSet.has(e.a)) childInh[e.a] = varOf(e.b);
+    }
+    const negNode = {t:'not', a: readArea(g, n.inner, childInh, st)};
+    const owner = area.cut ? g.nodes[area.cut] : null;
+    if (owner && owner.scroll === n.id) negNode.loop = true;   // C4: this is the loop
+    conj.push(negNode);
+  }
+
+  /* 4. a bare line of identity with nothing on it still asserts existence (C6) */
+  let body = conj.length === 0 ? {t:'true'}
+           : conj.length === 1 ? conj[0]
+           : {t:'and', xs: conj};
+  for (let i = fresh.length-1; i>=0; i--) body = {t:'ex', v: fresh[i], a: body};
+  return body;
+}
+
+/* --- turn the raw ¬/∧ reading into familiar connectives ------------------- */
+function sugar(a){
+  if (!a) return a;
+  switch (a.t){
+    case 'and': {
+      const xs = a.xs.map(sugar).filter(x => x.t !== 'true');
+      if (!xs.length) return {t:'true'};
+      return xs.length===1 ? xs[0] : {t:'and', xs: flat(xs,'and')};
+    }
+    case 'not': {
+      const inner = a.a;
+      if (inner.t === 'true')  return {t:'false'};   // C5: the empty cut is the pseudograph
+      if (inner.t === 'not')   return sugar(inner.a); // the double cut
+      if (inner.t === 'ex')    return {t:'all', v: inner.v, a: sugar({t:'not', a: inner.a})};
+      if (inner.t === 'and'){
+        const xs = inner.xs;
+        // A scroll laid down by the compiler names its own loop.
+        const li = xs.findIndex(x => x.loop);
+        if (li >= 0){
+          const rest = xs.filter((_,i)=>i!==li);
+          const ant = rest.length === 0 ? {t:'true'}
+                    : rest.length === 1 ? sugar(rest[0])
+                    : {t:'and', xs: flat(rest.map(sugar),'and')};
+          const cons = sugar(xs[li].a);
+          return ant.t === 'true' ? cons : {t:'imp', a: ant, b: cons};
+        }
+        const negs = xs.filter(x => x.t === 'not');
+        const pos  = xs.filter(x => x.t !== 'not');
+        if (negs.length && pos.length === 0)
+          return {t:'or', xs: flat(negs.map(x=>sugar(x.a)),'or')};
+        if (negs.length){
+          const ant  = pos.length===1 ? sugar(pos[0]) : {t:'and', xs: flat(pos.map(sugar),'and')};
+          const cons = negs.length===1 ? sugar(negs[0].a)
+                                       : {t:'or', xs: flat(negs.map(x=>sugar(x.a)),'or')};
+          return {t:'imp', a: ant, b: cons};
+        }
+      }
+      return {t:'not', a: sugar(inner)};
+    }
+    case 'ex': return {t:'ex', v:a.v, a: sugar(a.a)};
+    case 'all': return {t:'all', v:a.v, a: sugar(a.a)};
+    default: return a;
+  }
+}
+function flat(xs, t){
+  const out = [];
+  for (const x of xs){ if (x.t === t) out.push(...x.xs); else out.push(x); }
+  return out;
+}
+
+/* --- formatting, including the two degenerate graphs ---------------------- */
+function fmtFull(a){
+  if (!a) return '—';
+  if (a.t === 'true')  return '⊤';
+  if (a.t === 'false') return '⊥';
+  return fmt(a, 0);
+}
+
+/* --- a plodding, literal English gloss ------------------------------------ */
+function gloss(a, depth){
+  depth = depth||0;
+  switch(a.t){
+    case 'true': return 'the blank sheet (nothing is asserted)';
+    case 'false': return 'the pseudograph (the absurd)';
+    case 'atom':
+      if (!a.args.length) return a.name;
+      if (/\s/.test(a.name) || /^[a-z]/.test(a.name)) return spotPhrase(a);
+      return a.name+' holds of '+a.args.join(' and ');
+    case 'eq': return a.l+' is the very same individual as '+a.r;
+    case 'and': return a.xs.map(x=>gloss(x,depth+1)).join(', and ');
+    case 'or': return 'either '+a.xs.map(x=>gloss(x,depth+1)).join(', or ');
+    case 'not': return 'it is false that '+gloss(a.a, depth+1);
+    case 'imp': return 'if '+gloss(a.a,depth+1)+', then '+gloss(a.b,depth+1);
+    case 'iff': return gloss(a.a,depth+1)+' just in case '+gloss(a.b,depth+1);
+    case 'ex': return 'something, '+a.v+', is such that '+gloss(a.a,depth+1);
+    case 'all': return 'anything you please, '+a.v+', is such that '+gloss(a.a,depth+1);
+  }
+  return '?';
+}
+
+/* ============================================================================
+   SEMANTICS.
+   Alpha: Roberts §3.2 — "Let 1 and 2 represent the truth-values truth and
+   falsehood".  The value of an area is the value of the conjunction of all the
+   graphs scribed on it; the value of an enclosure is 2 if the value of its
+   area is 1, and 1 if the value of its area is 2 (C5).
+   ========================================================================== */
+
+function alphaAtoms(g){
+  const s = new Set();
+  for (const n of Object.values(g.nodes)) if (n.k==='spot') s.add(n.name);
+  return [...s].sort();
+}
+
+// Returns {areaVal:{areaId:1|2}, cutVal:{cutId:1|2}, value:1|2}
+function valuate(g, assign){
+  const areaVal = {}, cutVal = {};
+  function valArea(areaId){
+    let v = 1;                                    // the blank sheet has the value 1
+    for (const id of g.areas[areaId].items){
+      const n = g.nodes[id];
+      let nv;
+      if (n.k === 'spot') nv = assign[n.name] ? 1 : 2;
+      else { const inner = valArea(n.inner); nv = inner === 1 ? 2 : 1; cutVal[id] = nv; }
+      if (nv === 2) v = 2;                        // a single 2 gives the area the value 2
+    }
+    areaVal[areaId] = v;
+    return v;
+  }
+  const value = valArea(g.root);
+  return { areaVal, cutVal, value };
+}
+
+// Full truth table over the atoms. Returns {atoms, rows, tautology, contradiction}
+function truthTable(g, cap){
+  const atoms = alphaAtoms(g);
+  cap = cap || 14;
+  if (atoms.length > cap) return { atoms, rows: null, tooBig: true };
+  const rows = [];
+  let taut = true, contra = true;
+  for (let m = 0; m < (1 << atoms.length); m++){
+    const assign = {};
+    atoms.forEach((a,i) => assign[a] = !!(m & (1 << i)));
+    const v = valuate(g, assign).value;
+    rows.push({ assign, value: v });
+    if (v !== 1) taut = false;
+    if (v !== 2) contra = false;
+  }
+  return { atoms, rows, tautology: taut, contradiction: contra };
+}
+
+/* --- Alpha consequence: does the conjunction of premisses entail the goal? -- */
+function alphaEntails(prems, goal){
+  const atoms = new Set();
+  [...prems, goal].forEach(g => alphaAtoms(g).forEach(a => atoms.add(a)));
+  const A = [...atoms];
+  if (A.length > 18) return { decided:false };
+  for (let m = 0; m < (1 << A.length); m++){
+    const assign = {};
+    A.forEach((a,i) => assign[a] = !!(m & (1 << i)));
+    const premTrue = prems.every(p => valuate(p, assign).value === 1);
+    if (premTrue && valuate(goal, assign).value !== 1)
+      return { decided:true, entails:false, countermodel: assign };
+  }
+  return { decided:true, entails:true };
+}
+
+/* ============================================================================
+   Beta: evaluate the endoporeutic reading over a finite model.
+   A model is { n, preds: { "Name/arity": Set of "i,j" } }.
+   ========================================================================== */
+
+function evalAst(a, model, asg){
+  switch(a.t){
+    case 'true':  return true;
+    case 'false': return false;
+    case 'atom': {
+      const key = a.name+'/'+a.args.length;
+      const S = model.preds[key];
+      if (!S) return false;
+      return S.has(a.args.map(v => asg[v]).join(','));
+    }
+    case 'eq':  return asg[a.l] === asg[a.r];
+    case 'not': return !evalAst(a.a, model, asg);
+    case 'and': return a.xs.every(x => evalAst(x, model, asg));
+    case 'or':  return a.xs.some(x => evalAst(x, model, asg));
+    case 'imp': return !evalAst(a.a, model, asg) || evalAst(a.b, model, asg);
+    case 'iff': return evalAst(a.a, model, asg) === evalAst(a.b, model, asg);
+    case 'ex':  {
+      for (let i=0;i<model.n;i++){ const s = Object.assign({}, asg); s[a.v]=i;
+        if (evalAst(a.a, model, s)) return true; }
+      return false;
+    }
+    case 'all': {
+      for (let i=0;i<model.n;i++){ const s = Object.assign({}, asg); s[a.v]=i;
+        if (!evalAst(a.a, model, s)) return false; }
+      return true;
+    }
+  }
+  throw new Error('cannot evaluate '+a.t);
+}
+
+function signatureOf(asts){
+  const sig = {};
+  (function walk(a){
+    if (!a) return;
+    if (a.t==='atom') sig[a.name+'/'+a.args.length] = a.args.length;
+    if (a.a) walk(a.a); if (a.b) walk(a.b);
+    if (a.xs) a.xs.forEach(walk);
+  });
+  const w = a => {
+    if (!a) return;
+    if (a.t==='atom') sig[a.name+'/'+a.args.length] = a.args.length;
+    if (a.a) w(a.a); if (a.b) w(a.b); if (a.xs) a.xs.forEach(w);
+  };
+  asts.forEach(w);
+  return sig;
+}
+
+/* Search for a finite countermodel to "premisses ⊨ goal", domains 1..maxN.
+   Beta validity is not decidable, so a failure here settles nothing; finding a
+   countermodel, on the other hand, is conclusive. */
+function findCountermodel(premAsts, goalAst, maxN, budget){
+  maxN = maxN || 3; budget = budget || 200000;
+  const sig = signatureOf([...premAsts, goalAst]);
+  const keys = Object.keys(sig);
+  for (let n = 1; n <= maxN; n++){
+    // all tuples for each predicate
+    const slots = keys.map(k => {
+      const ar = sig[k];
+      let tuples = [[]];
+      for (let i=0;i<ar;i++){
+        const nxt = [];
+        for (const t of tuples) for (let d=0; d<n; d++) nxt.push(t.concat(d));
+        tuples = nxt;
+      }
+      return { key:k, tuples: tuples.map(t=>t.join(',')) };
+    });
+    const total = slots.reduce((acc,s)=>acc * Math.pow(2, s.tuples.length), 1);
+    if (!isFinite(total) || total > budget) continue;
+    for (let m = 0; m < total; m++){
+      let rest = m;
+      const preds = {};
+      for (const s of slots){
+        const bits = Math.pow(2, s.tuples.length);
+        const mask = rest % bits; rest = Math.floor(rest / bits);
+        const S = new Set();
+        s.tuples.forEach((t,i) => { if (mask & (1<<i)) S.add(t); });
+        preds[s.key] = S;
+      }
+      const model = { n, preds };
+      if (premAsts.every(p => evalAst(p, model, {})) && !evalAst(goalAst, model, {}))
+        return { model, n, preds: Object.fromEntries(keys.map(k=>[k,[...preds[k]]])) };
+    }
+  }
+  return null;
+}
+
+/* ============================================================================
+   THE RULES OF TRANSFORMATION  (Roberts, Appendix 3; §3.2 and §4.2)
+
+   R1  erasure     Any evenly enclosed graph and any evenly enclosed portion of
+                   a line of identity may be erased.
+   R2  insertion   Any graph may be scribed on any oddly enclosed area, and two
+                   lines of identity oddly enclosed on the same area may be
+                   joined.
+   R3  iteration   If a graph P occurs on SA or in a nest of cuts, it may be
+                   scribed on any area not part of P which is contained by {P}.
+   R4  deiteration Any graph whose occurrence could be the result of iteration
+                   may be erased.
+   R5  double cut drawn    The double cut may be drawn round any graph on any
+                   area; ligatures may pass through it.
+   R6  double cut removed  And it may be taken off wherever two cuts stand one
+                   immediately inside the other with nothing between them.
+                   Roberts counts these two as one rule read both ways.
+   ========================================================================== */
+
+const RULE_NAME = {
+  R1:'R1 erasure', R1L:'R1 erasure (line)',
+  R2:'R2 insertion', R2J:'R2 insertion (join)',
+  R3:'R3 iteration', R4:'R4 deiteration',
+  R5in:'R5 double cut, drawn', R5out:'R6 double cut, removed'
+};
+
+/* --- ligature labelling, for structural comparison ------------------------ */
+function ligIndex(g){
+  const comps = ligatures(g), map = {};
+  comps.forEach((c,i) => c.forEach(l => map[l] = i));
+  return map;
+}
+// Canonical string for a node. Two nodes with the same canon are the same
+// graph — and, in Beta, their lines join the corresponding hooks (Roberts p.57).
+function canonNode(g, id, lig){
+  const n = g.nodes[id];
+  if (n.k === 'spot') return 'S:' + n.name + '[' + n.hooks.map(h => lig[h]).join(',') + ']';
+  return 'C{' + canonAreaBody(g, n.inner, lig) + '}';
+}
+function canonAreaBody(g, areaId, lig){
+  const parts = g.areas[areaId].items.map(i => canonNode(g, i, lig)).sort();
+  const here = new Set(g.areas[areaId].lns);
+  const es = [];
+  for (const e of Object.values(g.edges))
+    if (here.has(e.a) && here.has(e.b)) es.push([lig[e.a], lig[e.b]].sort().join('~'));
+  const bare = g.areas[areaId].lns.map(l => lig[l]).sort();
+  return parts.join('|') + ';' + es.sort().join(',') + ';' + bare.join(',');
+}
+/* Ligatures have to be labelled canonically, or else two drawings of the very
+   same graph would compare as different merely because their lines were made
+   in a different order. Components are first sorted by an invariant — where
+   their points lie, and which hooks of which spots they occupy — and any that
+   tie are settled by trying the orderings and keeping the least. */
+function ligInvariant(h, comp){
+  const hookOf = {};
+  for (const n of Object.values(h.nodes))
+    if (n.k === 'spot') n.hooks.forEach((x,i) => hookOf[x] = n.name+'#'+i);
+  const marks = comp.map(l => (hookOf[l] || '*') + '@' + depthOf(h, h.lns[l].area)).sort();
+  return marks.join(',') + '|' + comp.length;
+}
+function canonGraph(g){
+  const h = normalizeLines(cloneGraph(g));
+  const comps = ligatures(h);
+  if (!comps.length) return canonAreaBody(h, h.root, {});
+  const tagged = comps.map(c => ({ c, inv: ligInvariant(h, c) }));
+  tagged.sort((a,b) => a.inv < b.inv ? -1 : a.inv > b.inv ? 1 : 0);
+  // tie groups
+  const groups = [];
+  for (const t of tagged){
+    const g0 = groups[groups.length-1];
+    if (g0 && g0[0].inv === t.inv) g0.push(t); else groups.push([t]);
+  }
+  const orderings = [[]];
+  let blown = false;
+  for (const grp of groups){
+    if (grp.length > 4){ blown = true; }
+    const perms = blown ? [grp] : permute(grp);
+    const next = [];
+    for (const base of orderings) for (const p of perms) next.push(base.concat(p));
+    if (next.length > 120){ orderings.length = 0; orderings.push(next[0]); blown = true; }
+    else { orderings.length = 0; orderings.push(...next); }
+  }
+  let best = null;
+  for (const ord of orderings){
+    const lig = {};
+    ord.forEach((t,i) => t.c.forEach(l => lig[l] = i));
+    const s = canonAreaBody(h, h.root, lig);
+    if (best === null || s < best) best = s;
+  }
+  return best;
+}
+function permute(xs){
+  if (xs.length <= 1) return [xs.slice()];
+  const out = [];
+  for (let i=0;i<xs.length;i++){
+    const rest = xs.slice(0,i).concat(xs.slice(i+1));
+    for (const p of permute(rest)) out.push([xs[i]].concat(p));
+  }
+  return out;
+}
+
+/* A point in the middle of a line of identity is not a separate thing: the line
+   is one graph, however many points we happen to have marked on it (C7). So
+   before comparing two graphs we drop the points that merely mark a passage
+   along a line, keeping every loose end, every branch, and every point whose
+   removal would take the line out of an area it occupies. */
+function normalizeLines(g){
+  const hooks = new Set();
+  for (const n of Object.values(g.nodes))
+    if (n.k === 'spot') n.hooks.forEach(h => hooks.add(h));
+  let changed = true;
+  while (changed){
+    changed = false;
+    for (const id of Object.keys(g.lns)){
+      if (hooks.has(id)) continue;
+      const nb = neighbours(g, id);
+      if (nb.length !== 2) continue;
+      const A = g.lns[id].area;
+      const [u, v] = nb;
+      const au = g.lns[u].area, av = g.lns[v].area;
+      // keep the point unless the line still occupies A without it
+      if (au !== A && av !== A) continue;
+      // the edge that replaces it must still join one area to itself or to the
+      // area of a cut upon it
+      const ok = au === av || placeOf(g, au) === av || placeOf(g, av) === au;
+      if (!ok) continue;
+      removeLn(g, id);
+      addEdge(g, u, v);
+      changed = true;
+    }
+  }
+  return g;
+}
+
+/* --- copying a subgraph --------------------------------------------------- */
+// Thread a line of identity inwards from `fromLn` to `targetArea` (R3(b)).
+function threadTo(g, fromLn, targetArea){
+  const src = g.lns[fromLn].area;
+  if (src === targetArea) return fromLn;
+  const path = areaPath(g, targetArea);
+  const i = path.indexOf(src);
+  if (i < 0) return null;                     // not contained: cannot extend
+  let prev = fromLn;
+  for (let k = i+1; k < path.length; k++){
+    const ln = addLn(g, path[k]);
+    addEdge(g, prev, ln);
+    prev = ln;
+  }
+  return prev;
+}
+// Copy node `id` into `targetArea`. External ligature attachments are re-made
+// by extending the same ligature inwards (R3(c)).
+function copyNodeInto(g, id, targetArea){
+  const srcArea = g.nodes[id].area;
+  const inside = new Set();                   // lns belonging to the subgraph
+  (function collect(nid){
+    const n = g.nodes[nid];
+    if (n.k === 'spot') n.hooks.forEach(h => inside.add(h));
+    else {
+      g.areas[n.inner].lns.forEach(l => inside.add(l));
+      g.areas[n.inner].items.forEach(collect);
+    }
+  })(id);
+
+  const lnMap = {};
+  function cp(nid, into){
+    const n = g.nodes[nid];
+    if (n.k === 'spot'){
+      const sid = addSpot(g, into, n.name, n.hooks.length);
+      n.hooks.forEach((h,i) => lnMap[h] = g.nodes[sid].hooks[i]);
+      return sid;
+    }
+    const cid = addCut(g, into), ia = g.nodes[cid].inner;
+    // a spot's hooks are made by addSpot below; copying them here as well would
+    // leave stray points on the line
+    const hookHere = new Set();
+    for (const ch of g.areas[n.inner].items)
+      if (g.nodes[ch].k === 'spot') g.nodes[ch].hooks.forEach(h => hookHere.add(h));
+    g.areas[n.inner].lns.forEach(l => { if (!hookHere.has(l)) lnMap[l] = addLn(g, ia); });
+    g.areas[n.inner].items.forEach(ch => cp(ch, ia));
+    return cid;
+  }
+  const newId = cp(id, targetArea);
+
+  // internal edges
+  for (const e of Object.values(g.edges).slice()){
+    if (inside.has(e.a) && inside.has(e.b) && lnMap[e.a] && lnMap[e.b])
+      addEdge(g, lnMap[e.a], lnMap[e.b]);
+  }
+  // edges leaving the subgraph: rejoin the copy to the very same ligature
+  for (const e of Object.values(g.edges).slice()){
+    let inn = null, out = null;
+    if (inside.has(e.a) && !inside.has(e.b)){ inn = e.a; out = e.b; }
+    else if (inside.has(e.b) && !inside.has(e.a)){ inn = e.b; out = e.a; }
+    if (inn === null || !lnMap[inn]) continue;
+    const anchor = threadTo(g, out, g.lns[lnMap[inn]].area);
+    if (anchor !== null) addEdge(g, anchor, lnMap[inn]);
+  }
+  return newId;
+}
+
+/* --- enumerating the legal moves ------------------------------------------
+   Erasure and insertion are the only rules whose parity flips when a proof is
+   read backwards: what R1 erases from an evenly enclosed area, R2 could have
+   scribed on an oddly enclosed one. Iteration/deiteration and the double cut
+   are available in both directions, being each other's converse.
+   `palette` holds the graphs that may be scribed; in a search it is drawn from
+   the premisses and the conclusion. -------------------------------------- */
+
+function legalMoves(g, opts){
+  opts = opts || {};
+  const dir = opts.dir || 'fwd';
+  const fwd = dir === 'fwd';
+  const eraseParity  = fwd ? 0 : 1;
+  const insertParity = fwd ? 1 : 0;
+  const out = [];
+  const areasAll = areasUnder(g, g.root);
+  const maxNodes = opts.maxNodes || Infinity;
+  const size = Object.keys(g.nodes).length;
+
+  /* erasure */
+  for (const id of Object.keys(g.nodes))
+    if (depthOf(g, g.nodes[id].area) % 2 === eraseParity)
+      out.push({ op:'erase', node:id });
+  for (const e of Object.values(g.edges)){
+    const da = depthOf(g, g.lns[e.a].area), db = depthOf(g, g.lns[e.b].area);
+    if (da % 2 === eraseParity && db % 2 === eraseParity)
+      out.push({ op:'eraseEdge', edge:e.id });
+  }
+  /* insertion */
+  if (size < maxNodes && opts.palette && opts.palette.length){
+    for (const a of areasAll){
+      if (depthOf(g, a) % 2 !== insertParity) continue;
+      opts.palette.forEach((p,i) => out.push({ op:'insert', area:a, pat:i }));
+    }
+  }
+  for (const a of areasAll){
+    if (depthOf(g, a) % 2 !== insertParity) continue;
+    const ls = g.areas[a].lns;
+    for (let i=0;i<ls.length;i++) for (let j=i+1;j<ls.length;j++){
+      if (find2(g, ls[i]) === find2(g, ls[j])) continue;
+      out.push({ op:'join', a:ls[i], b:ls[j] });
+    }
+  }
+  /* iteration — both directions */
+  if (size < maxNodes)
+  for (const id of Object.keys(g.nodes)){
+    const n = g.nodes[id];
+    const banned = n.k==='cut' ? new Set(areasUnder(g, n.inner)) : new Set();
+    for (const b of areasAll){
+      if (!contains(g, n.area, b)) continue;
+      if (banned.has(b)) continue;
+      out.push({ op:'iterate', node:id, target:b });
+    }
+  }
+  /* deiteration — both directions */
+  const lig = ligIndex(g);
+  const canon = {};
+  for (const id of Object.keys(g.nodes)) canon[id] = canonNode(g, id, lig);
+  for (const m of Object.keys(g.nodes)){
+    for (const n of Object.keys(g.nodes)){
+      if (m === n || canon[m] !== canon[n]) continue;
+      const N = g.nodes[n];
+      if (!contains(g, N.area, g.nodes[m].area)) continue;
+      if (N.k === 'cut' && areasUnder(g, N.inner).includes(g.nodes[m].area)) continue;
+      out.push({ op:'deiterate', node:m, witness:n });
+      break;
+    }
+  }
+  /* lines of identity ------------------------------------------------------
+     C6 licenses an unattached line on the sheet of assertion outright; R2
+     licenses one on any oddly enclosed area. R3(a),(b) and R4(a),(b) let a
+     loose end be branched, extended inwards, retracted or withdrawn. */
+  if (opts.beta){
+    const isHook = new Set();
+    for (const n of Object.values(g.nodes))
+      if (n.k==='spot') n.hooks.forEach(h => isHook.add(h));
+    const looseEnd = l => !isHook.has(l) && neighbours(g, l).length <= 1;
+
+    if (size < maxNodes){
+      for (const a of areasAll)
+        if (a === g.root || depthOf(g, a) % 2 === insertParity)
+          out.push({ op:'addLine', area:a });
+    }
+    for (const l of Object.keys(g.lns)){
+      const nb = neighbours(g, l);
+      const myArea = g.lns[l].area;
+      if (nb.length === 0 && !isHook.has(l) &&
+          (myArea === g.root || depthOf(g, myArea) % 2 === eraseParity))
+        out.push({ op:'delLine', ln:l });
+      if (size < maxNodes){
+        // R3(a): a branch with a loose end, no cut crossed
+        out.push({ op:'branch', ln:l });
+        // R3(b): extend a loose end inwards through a cut
+        if (looseEnd(l))
+          for (const id of g.areas[myArea].items)
+            if (g.nodes[id].k === 'cut') out.push({ op:'extend', ln:l, cut:id });
+      }
+      // R4(a)/(b): retract a loose end
+      if (looseEnd(l) && nb.length === 1){
+        const wArea = g.lns[nb[0]].area;
+        if (wArea === myArea || wArea === placeOf(g, myArea))
+          out.push({ op:'retract', ln:l });
+      }
+    }
+  }
+
+  /* the double cut — both directions */
+  if (size < maxNodes)
+  for (const a of areasAll){
+    const items = g.areas[a].items;
+    // "around any graph on any area" — and any several graphs juxtaposed on one
+    // area are themselves a graph (C3), so every selection of them counts
+    if (items.length <= 4){
+      for (let m = 0; m < (1 << items.length); m++)
+        out.push({ op:'dcIn', area:a, items: items.filter((_,i) => m & (1<<i)) });
+    } else {
+      out.push({ op:'dcIn', area:a, items:[] });
+      for (const i of items) out.push({ op:'dcIn', area:a, items:[i] });
+      for (let i=0;i+1<items.length;i++) out.push({ op:'dcIn', area:a, items:[items[i],items[i+1]] });
+      out.push({ op:'dcIn', area:a, items:items.slice() });
+    }
+  }
+  for (const id of Object.keys(g.nodes)){
+    const n = g.nodes[id];
+    if (n.k !== 'cut') continue;
+    const inner = g.areas[n.inner];
+    if (inner.items.length !== 1) continue;
+    const d = g.nodes[inner.items[0]];
+    if (!d || d.k !== 'cut') continue;
+    // R5 tolerates ligatures passing right through, but nothing may rest on
+    // the outer area (Roberts p.59).
+    // R5 tolerates ligatures passing from outside the outer cut to inside the
+    // inner one; what it forbids is any graph *resting* on the outer area
+    // (Roberts p.59). So every component of line on that area must run right
+    // through: out through the outer cut and in through the loop.
+    const passes = componentsOn(g, n.inner).every(comp => {
+      const out_ = comp.some(l => neighbours(g,l).some(w => g.lns[w].area === n.area));
+      const in_  = comp.some(l => neighbours(g,l).some(w => g.lns[w].area === d.inner));
+      return out_ && in_;
+    });
+    if (!passes) continue;
+    out.push({ op:'dcOut', cut:id });
+  }
+  return out;
+}
+// connected components of the line points lying on one area
+function componentsOn(g, areaId){
+  const here = new Set(g.areas[areaId].lns);
+  const seen = new Set(), out = [];
+  for (const l of g.areas[areaId].lns){
+    if (seen.has(l)) continue;
+    const comp = [], st = [l]; seen.add(l);
+    while (st.length){
+      const v = st.pop(); comp.push(v);
+      for (const w of neighbours(g, v))
+        if (here.has(w) && !seen.has(w)){ seen.add(w); st.push(w); }
+    }
+    out.push(comp);
+  }
+  return out;
+}
+
+// quick union-find over the whole ligature graph, for the join test
+function find2(g, l){
+  const seen = new Set([l]); const st=[l]; let min=l;
+  while (st.length){ const v=st.pop(); for (const w of neighbours(g,v)) if(!seen.has(w)){seen.add(w);st.push(w); if(w<min) min=w;} }
+  return min;
+}
+
+/* The Peirce rule a move exhibits, given the direction it was found in.
+   A backward step T→S is justified by the forward rule that carries T to S. */
+function ruleOf(op, fwd){
+  switch(op){
+    case 'erase': case 'eraseEdge': return fwd ? 'R1' : 'R2';
+    case 'insert': case 'join':     return fwd ? 'R2' : 'R1';
+    case 'iterate':                 return fwd ? 'R3' : 'R4';
+    case 'deiterate':               return fwd ? 'R4' : 'R3';
+    case 'dcIn':                    return fwd ? 'R5' : 'R6';
+    case 'dcOut':                   return fwd ? 'R6' : 'R5';
+    case 'addLine':                 return fwd ? 'C6/R2' : 'R1';
+    case 'delLine':                 return fwd ? 'R1' : 'C6/R2';
+    case 'branch':                  return fwd ? 'R3(a)' : 'R4(a)';
+    case 'extend':                  return fwd ? 'R3(b)' : 'R4(b)';
+    case 'retract':                 return fwd ? 'R4(a,b)' : 'R3(a,b)';
+  }
+  return '?';
+}
+
+/* --- apply a move --------------------------------------------------------- */
+function applyMove(g0, mv, palette){
+  const g = cloneGraph(g0);
+  switch (mv.op){
+    case 'erase':     removeNode(g, mv.node); break;
+    case 'eraseEdge': delete g.edges[mv.edge]; break;
+    case 'insert':    spliceIn(g, palette[mv.pat], mv.area); break;
+    case 'join':      addEdge(g, mv.a, mv.b); break;
+    case 'iterate':   copyNodeInto(g, mv.node, mv.target); break;
+    case 'deiterate': removeNode(g, mv.node); break;
+    case 'addLine':  addLn(g, mv.area); break;
+    case 'delLine':  removeLn(g, mv.ln); break;
+    case 'branch':   { const nl = addLn(g, g.lns[mv.ln].area); addEdge(g, mv.ln, nl); break; }
+    case 'extend':   { const nl = addLn(g, g.nodes[mv.cut].inner); addEdge(g, mv.ln, nl); break; }
+    case 'retract':  removeLn(g, mv.ln); break;
+    case 'dcIn': {
+      // where the enclosed graphs stood, so the new pair is drawn there and not
+      // at the end of the row
+      const was = g.areas[mv.area].items.slice();
+      const at = mv.items.length ? Math.min(...mv.items.map(id => was.indexOf(id))) : was.length;
+      const outer = addCut(g, mv.area), oa = g.nodes[outer].inner;
+      const loop  = addCut(g, oa), la = g.nodes[loop].inner;
+      for (const id of mv.items) moveNode(g, id, la);
+      const row = g.areas[mv.area].items.filter(x => x !== outer);
+      row.splice(Math.min(at, row.length), 0, outer);
+      g.areas[mv.area].items = row;
+      // Whatever was moved, any ligature now running from the old area into it
+      // has further to travel; repairEdges marks the point at which it crosses
+      // each new cut. R5 is explicit that a ligature passing from outside the
+      // outer cut to inside the inner one does not prevent the transformation
+      // (Roberts p. 59), so the line must be carried through, not cut.
+      break;
+    }
+    case 'dcOut': {
+      const n = g.nodes[mv.cut];
+      const d = g.nodes[g.areas[n.inner].items[0]];
+      const dest = n.area;
+      // what the pair enclosed goes back where the pair stood
+      const at = g.areas[dest].items.indexOf(mv.cut);
+      const freed = g.areas[d.inner].items.slice();
+      for (const id of freed) moveNode(g, id, dest);
+      for (const l of g.areas[d.inner].lns.slice()) moveLn(g, l, dest);
+      for (const l of g.areas[n.inner].lns.slice()) moveLn(g, l, dest);
+      removeNode(g, mv.cut);
+      if (at >= 0){
+        const row = g.areas[dest].items.filter(x => freed.indexOf(x) < 0);
+        row.splice(Math.min(at, row.length), 0, ...freed);
+        g.areas[dest].items = row;
+      }
+      break;
+    }
+    default: throw new Error('unknown move '+mv.op);
+  }
+  repairEdges(g);
+  fixScrolls(g);
+  return g;
+}
+
+/* A line of identity is one graph (C7), and no graph may rest partly on one area
+   and partly on another (Roberts p. 50 n. 1): a line crosses one cut at a time,
+   and the crossing is marked by a point. Moving a graph into a new enclosure
+   gives any line running into it further to travel, so the points it now needs
+   are added here. Without this the line is left spanning two cuts, which the
+   reading takes for two separate lines — and the graph then says something
+   else. */
+function repairEdges(g){
+  for (const e of Object.values(g.edges).slice()){
+    if (!g.edges[e.id]) continue;
+    const la = g.lns[e.a], lb = g.lns[e.b];
+    if (!la || !lb) continue;
+    const aA = la.area, aB = lb.area;
+    if (aA === aB || placeOf(g, aA) === aB || placeOf(g, aB) === aA) continue;
+    let outer, inner, oArea, iArea;
+    if (contains(g, aA, aB)) { outer = e.a; inner = e.b; oArea = aA; iArea = aB; }
+    else if (contains(g, aB, aA)) { outer = e.b; inner = e.a; oArea = aB; iArea = aA; }
+    else continue;                       // unrelated areas: not ours to mend
+    const path = areaPath(g, iArea);
+    const k = path.indexOf(oArea);
+    if (k < 0) continue;
+    delete g.edges[e.id];
+    let prev = outer;
+    for (let i = k + 1; i < path.length - 1; i++){
+      const mid = addLn(g, path[i]);
+      addEdge(g, prev, mid);
+      prev = mid;
+    }
+    addEdge(g, prev, inner);
+  }
+}
+// A cut is the outer cut of a scroll only while its loop is still on its area;
+// the rules may have moved or erased it (C4).
+function fixScrolls(g){
+  for (const n of Object.values(g.nodes)){
+    if (n.k !== 'cut' || n.scroll === undefined) continue;
+    const loop = g.nodes[n.scroll];
+    if (!loop || loop.area !== n.inner) delete n.scroll;
+  }
+}
+
+// Move an existing node (with everything under it) to another area.
+function moveNode(g, id, destArea){
+  const n = g.nodes[id];
+  const old = g.areas[n.area];
+  old.items = old.items.filter(x => x !== id);
+  n.area = destArea;
+  g.areas[destArea].items.push(id);
+  if (n.k === 'spot') n.hooks.forEach(h => moveLn(g, h, destArea));
+}
+function moveLn(g, id, destArea){
+  const old = g.areas[g.lns[id].area];
+  old.lns = old.lns.filter(x => x !== id);
+  g.lns[id].area = destArea;
+  g.areas[destArea].lns.push(id);
+}
+// Scribe a copy of graph `p` (a whole graph object) onto `area` of g.
+function spliceIn(g, p, area){
+  if (!p) return;
+  const map = {};
+  (function cp(srcArea, dstArea){
+    const hookHere = new Set();
+    for (const id of p.areas[srcArea].items)
+      if (p.nodes[id].k === 'spot') p.nodes[id].hooks.forEach(h => hookHere.add(h));
+    for (const l of p.areas[srcArea].lns) if (!hookHere.has(l)) map[l] = addLn(g, dstArea);
+    for (const id of p.areas[srcArea].items){
+      const n = p.nodes[id];
+      if (n.k === 'spot'){
+        const sid = addSpot(g, dstArea, n.name, n.hooks.length);
+        n.hooks.forEach((h,i) => map[h] = g.nodes[sid].hooks[i]);
+      } else {
+        const cid = addCut(g, dstArea);
+        cp(n.inner, g.nodes[cid].inner);
+      }
+    }
+  })(p.root, area);
+  for (const e of Object.values(p.edges))
+    if (map[e.a] && map[e.b]) addEdge(g, map[e.a], map[e.b]);
+}
+
+/* --- human-readable justification ----------------------------------------- */
+function describeMove(g, mv, fwd){
+  fwd = fwd !== false;
+  const nm = id => {
+    const n = g.nodes[id];
+    if (!n) return 'the graph';
+    return n.k === 'spot' ? '“'+n.name+'”' : 'the enclosure';
+  };
+  const par = id => g.nodes[id] ? (evenlyEnclosed(g, g.nodes[id].area) ? 'evenly' : 'oddly') : '';
+  switch (mv.op){
+    case 'erase': return fwd
+      ? 'R1, erasure: '+nm(mv.node)+' is '+par(mv.node)+' enclosed, so it may be erased.'
+      : 'R2, insertion: '+nm(mv.node)+' stands on an oddly enclosed area, where any graph may be scribed.';
+    case 'eraseEdge': return fwd
+      ? 'R1, erasure: an evenly enclosed portion of a line of identity is erased.'
+      : 'R2, insertion: two oddly enclosed lines on the same area are joined.';
+    case 'insert': return fwd
+      ? 'R2, insertion: the area is oddly enclosed, so any graph whatever may be scribed on it.'
+      : 'R1, erasure: the graph is evenly enclosed, so it may be erased.';
+    case 'join': return fwd
+      ? 'R2, insertion: two lines of identity oddly enclosed on the same area are joined.'
+      : 'R1, erasure: an evenly enclosed portion of a line of identity is erased.';
+    case 'iterate': return fwd
+      ? 'R3, iteration: '+nm(mv.node)+' is scribed again on an area contained by its own place.'
+      : 'R4, deiteration: the copy could have been got by iteration, so it may be erased.';
+    case 'deiterate': return fwd
+      ? 'R4, deiteration: '+nm(mv.node)+' could have been got by iterating '+nm(mv.witness)+
+        ', which is less enclosed, so it may be erased.'
+      : 'R3, iteration: the graph is scribed again on an area contained by its own place.';
+    case 'addLine': return fwd
+      ? 'C6: an unattached line of identity may always be scribed — "something exists".'
+      : 'R1, erasure: an evenly enclosed line of identity is erased.';
+    case 'delLine': return fwd
+      ? 'R1, erasure: an evenly enclosed line of identity is erased.'
+      : 'C6: an unattached line of identity may always be scribed.';
+    case 'branch': return fwd
+      ? 'R3(a), iteration: a branch with a loose end is added to a line of identity.'
+      : 'R4(a), deiteration: a branch with a loose end is retracted into the line.';
+    case 'extend': return fwd
+      ? 'R3(b), iteration: a loose end of the ligature is extended inwards through a cut.'
+      : 'R4(b), deiteration: a loose end of the ligature is retracted outwards through a cut.';
+    case 'retract': return fwd
+      ? 'R4(a,b), deiteration: a loose end is retracted.'
+      : 'R3(a,b), iteration: a loose end is extended.';
+    case 'dcIn':  return fwd ? 'R5: a double cut is drawn.' : 'R6: a double cut is removed.';
+    case 'dcOut': return fwd ? 'R6: a double cut is removed.' : 'R5: a double cut is drawn.';
+  }
+  return mv.op;
+}
+
+/* ============================================================================
+   LAYOUT AND RENDERING.
+   Cuts nest as closed curves; graphs on one area are stacked, juxtaposition
+   being conjunction (C3). Every area keeps a left margin in which the points
+   of its lines of identity sit, so a ligature runs down the inside of the
+   enclosures it occupies and reaches rightwards to each hook — the shape of
+   Peirce's own drawings (Roberts, Figs. 6-9, p. 51).
+   ========================================================================== */
+
+const LAY = {
+  padX: 20, padY: 15,       // inside a cut
+  leftM: 22,                // left margin of an area, where the lines run
+  gap: 12,                  // between graphs on one area
+  spotH: 24, spotPadX: 7,
+  charW: 7.1, minSpotW: 24,
+  hookGap: 16,
+  bareW: 26, bareH: 16, stub: 18,
+  cutW: 1.15, loiW: 2.4,      // the drawn widths, in the hand
+  laneW: 15
+};
+
+function textWidth(s, nhooks){
+  return Math.max(LAY.minSpotW, s.length * LAY.charW + 2*LAY.spotPadX) + (nhooks > 1 ? 12 : 0);
+}
+
+/* Does anything on or under this area carry a line of identity? Where lines
+   are involved the graphs are stacked, so that each spot's hooks face the
+   margin the line runs down; where they are not, graphs sit side by side, as
+   Peirce scribes them (Roberts p. 46). */
+function areaHasLines(g, areaId){
+  if (g.areas[areaId].lns.length) return true;
+  for (const id of g.areas[areaId].items){
+    const n = g.nodes[id];
+    if (n.k === 'spot'){ if (n.hooks.length) return true; }
+    else if (areaHasLines(g, n.inner)) return true;
+  }
+  return false;
+}
+
+/* Each ligature that runs down an area's margin gets its own lane, so that two
+   distinct lines of identity on one area never appear to join. */
+function laneMap(g){
+  const lig = ligIndex(g);
+  const hooks = new Set();
+  for (const n of Object.values(g.nodes))
+    if (n.k === 'spot') n.hooks.forEach(h => hooks.add(h));
+  const lanes = {};
+  for (const a in g.areas) lanes[a] = {};
+  for (const l of Object.values(g.lns)){
+    if (hooks.has(l.id)) continue;
+    const m = lanes[l.area];
+    if (m[lig[l.id]] === undefined) m[lig[l.id]] = Object.keys(m).length;
+  }
+  // a stable order for the ligatures, so that colouring them is repeatable
+  const mins = {};
+  for (const l of Object.keys(lig)){
+    const n = parseInt(String(l).replace(/\D/g,''), 10) || 0;
+    if (mins[lig[l]] === undefined || n < mins[lig[l]]) mins[lig[l]] = n;
+  }
+  const order = Object.keys(mins).sort((a,b) => mins[a] - mins[b]);
+  const rank = {};
+  order.forEach((k,i) => rank[k] = i);
+  return { lanes, lig, hooks, rank, count: order.length };
+}
+
+/* ---- measure: bottom-up sizes ------------------------------------------- */
+function measure(g, areaId, M, maxRow, LN){
+  maxRow = maxRow || 560;
+  const area = g.areas[areaId];
+  const horiz = !areaHasLines(g, areaId);
+  const sizes = [];
+  for (const id of area.items){
+    const n = g.nodes[id];
+    let bw, bh;
+    if (n.k === 'spot'){
+      bw = textWidth(n.name, n.hooks.length);
+      bh = Math.max(LAY.spotH, n.hooks.length * LAY.hookGap + 8);
+    } else {
+      const m = measure(g, n.inner, M, maxRow, LN);
+      bw = m.w; bh = m.h;
+    }
+    M[id] = { w: bw, h: bh };
+    sizes.push({ id, w: bw, h: bh });
+  }
+
+  const rows = [];
+  if (horiz){
+    let cur = [], cw = 0;
+    for (const it of sizes){
+      if (cur.length && cw + LAY.gap + it.w > maxRow){ rows.push(cur); cur = []; cw = 0; }
+      cur.push(it); cw += (cur.length>1 ? LAY.gap : 0) + it.w;
+    }
+    if (cur.length) rows.push(cur);
+  } else {
+    for (const it of sizes) rows.push([it]);
+  }
+
+  let w = 0, h = 0;
+  for (const r of rows){
+    let rw = 0, rh = 0;
+    r.forEach((it,i) => { rw += (i?LAY.gap:0) + it.w; rh = Math.max(rh, it.h); });
+    r.h = rh; r.w = rw;
+    w = Math.max(w, rw); h += rh + LAY.gap;
+  }
+  if (rows.length) h -= LAY.gap;
+
+  if (area.lns.length && !rows.length){ w = Math.max(w, LAY.bareW); h = Math.max(h, LAY.bareH); }
+  if (!rows.length && !area.lns.length){ w = Math.max(w, 30); h = Math.max(h, 16); }
+  const nLanes = LN ? Object.keys(LN.lanes[areaId]).length : (area.lns.length ? 1 : 0);
+  const lm = nLanes ? 10 + nLanes * LAY.laneW + 8 : LAY.padX;
+  const box = { w: lm + w + LAY.padX, h: h + 2*LAY.padY, contentW: w, leftM: lm, rows, horiz };
+  M[areaId] = box;
+  return box;
+}
+
+/* ---- place: top-down positions ------------------------------------------ */
+function place(g, areaId, x, y, M, P){
+  const box = M[areaId];
+  P[areaId] = { x, y, w: box.w, h: box.h };
+  let cy = y + LAY.padY;
+  const cx0 = x + box.leftM;
+  for (const r of box.rows){
+    let cx = cx0;
+    for (const it of r){
+      const n = g.nodes[it.id];
+      P[it.id] = { x: cx, y: cy + (r.h - it.h)/2, w: it.w, h: it.h };
+      if (n.k === 'cut') place(g, n.inner, P[it.id].x, P[it.id].y, M, P);
+      cx += it.w + LAY.gap;
+    }
+    cy += r.h + LAY.gap;
+  }
+}
+
+/* ---- hook points ---------------------------------------------------------
+   The hooks are laid down the spot's left edge in the order of the lines that
+   reach them, not in the order of the arguments, so that a spot's own lines
+   never have to cross each other. Which place is which is carried by the
+   numerals instead — Peirce distinguishes the hooks by position around the
+   spot, which a uniform left edge cannot do. */
+function hookPoints(g, spotId, P, LN){
+  const n = g.nodes[spotId], p = P[spotId];
+  const k = n.hooks.length, out = {};
+  if (!k) return out;
+  const laneOf = h => {
+    if (!LN) return 0;
+    const lig = LN.lig[h];
+    // the lane this hook's ligature runs in, on the nearest area that has one
+    let a = n.area;
+    while (a){
+      const m = LN.lanes[a];
+      if (m && m[lig] !== undefined) return depthOf(g, a) * 100 + m[lig];
+      a = placeOf(g, a);
+    }
+    return 999;
+  };
+  const order = n.hooks.map((h,i) => ({ h, i, lane: laneOf(h) }))
+                       .sort((a,b) => a.lane - b.lane || a.i - b.i);
+  const span = (k-1) * LAY.hookGap;
+  const y0 = p.y + p.h/2 - span/2;
+  order.forEach((o, row) => out[o.h] = { x: p.x, y: y0 + row*LAY.hookGap, i: o.i });
+  return out;
+}
+
+/* A hook carries two facts: which line reaches it, and which place of the
+   spot it is. The line is named by the variable the reading gives it; the
+   place is the small figure after the name, since the hooks are laid down the
+   spot's edge in the order of their lines and not in the order of the
+   arguments. */
+const SUPER = ['\u00b9','\u00b2','\u00b3','\u2074','\u2075','\u2076','\u2077','\u2078','\u2079'];
+function hookLabel(name, i){
+  const place = SUPER[i] || ('^'+(i+1));
+  return name ? esc(name) + '<tspan class="hookpl">' + place + '</tspan>' : esc(String(i+1));
+}
+
+/* ---- positions for the points of the lines of identity ------------------- */
+function placeLines(g, P, LN){
+  const pos = {}, fixed = {};
+  for (const n of Object.values(g.nodes)){
+    if (n.k !== 'spot') continue;
+    const hp = hookPoints(g, n.id, P, LN);
+    for (const h in hp){ pos[h] = { x: hp[h].x, y: hp[h].y }; fixed[h] = true; }
+  }
+  // spine points sit in their own area's margin, each ligature in its own lane
+  for (const l of Object.values(g.lns)){
+    if (fixed[l.id]) continue;
+    const a = P[l.area];
+    const lane = LN ? (LN.lanes[l.area][LN.lig[l.id]] || 0) : 0;
+    pos[l.id] = { x: a.x + 10 + lane * LAY.laneW, y: a.y + a.h/2 };
+  }
+  // relax towards the neighbours, clamped inside the owning area
+  for (let it = 0; it < 60; it++){
+    for (const l of Object.values(g.lns)){
+      if (fixed[l.id]) continue;
+      const nb = neighbours(g, l.id);
+      if (!nb.length) continue;
+      const a = P[l.area];
+      let sy = 0; nb.forEach(w => sy += pos[w].y);
+      let y = sy / nb.length;
+      y = Math.max(a.y + 7, Math.min(a.y + a.h - 7, y));
+      pos[l.id].y = pos[l.id].y * 0.4 + y * 0.6;
+    }
+  }
+  /* A branch with a loose end (R3a) is a graph in its own right and has to be
+     seen as one. Left to relax towards its only neighbour it converged onto
+     it and disappeared, so R3(a) drew nothing at all. Only a point hanging off
+     a line is moved: the free end of an ordinary line, whose neighbour is
+     itself an end, is left where the relaxation put it. */
+  for (const l of Object.values(g.lns)){
+    if (fixed[l.id]) continue;
+    const nb = neighbours(g, l.id);
+    if (nb.length !== 1 || neighbours(g, nb[0]).length < 2) continue;
+    // A branch added by R3(a) lies on the same area as the line it comes off.
+    // An ordinary line's outer end sits on a different area from the point it
+    // runs to, and must be left alone: treating those as stubs stacked every
+    // point of "there are three things" on one spot.
+    if (g.lns[nb[0]].area !== g.lns[l.id].area) continue;
+    const a = P[l.area], q = pos[nb[0]];
+    let y = q.y + LAY.stub;
+    if (y > a.y + a.h - 7) y = q.y - LAY.stub;
+    if (y < a.y + 7 || y > a.y + a.h - 7)
+      pos[l.id] = { x: Math.min(q.x + LAY.stub, a.x + a.w - 7), y: q.y };
+    else
+      pos[l.id] = { x: q.x, y };
+    fixed[l.id] = true;
+  }
+
+  // spread coincident points on one area so the spine reads as a line
+  const byArea = {};
+  for (const l of Object.values(g.lns)){
+    if (fixed[l.id]) continue;
+    const key = l.area + '/' + (LN ? LN.lig[l.id] : 0);
+    (byArea[key] = byArea[key] || []).push(l.id);
+  }
+  for (const a in byArea){
+    const ls = byArea[a].sort((p,q) => pos[p].y - pos[q].y);
+    for (let i=1;i<ls.length;i++)
+      if (pos[ls[i]].y - pos[ls[i-1]].y < 6) pos[ls[i]].y = pos[ls[i-1]].y + 6;
+  }
+  return pos;
+}
+
+/* ---- a hand-drawn closed curve for a cut --------------------------------- */
+function seededRand(seed){
+  let s = 0; for (let i=0;i<seed.length;i++) s = (s*31 + seed.charCodeAt(i)) & 0x7fffffff;
+  return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return (s / 0x7fffffff); };
+}
+/* How unsteady the cut is drawn. A pen held over a sheet does not close a
+   curve on the millimetre, and Peirce's own cuts in the manuscripts wander;
+   `hand` simply widens the wander, and is paired in the drawing with a second
+   stroke laid slightly off the first, which is what gives a nib its weight. */
+/* A written letter is never quite upright and never quite on the line. SVG
+   takes one rotation per glyph, which is enough to make a row of letters look
+   set down by a hand rather than by a press. */
+function handRotate(seed, name){
+  const rnd = seededRand(seed + '#r');
+  return Array.from(name).map(() => r2((rnd() - 0.5) * 11)).join(' ');
+}
+/* A name set in Peirce's own letterforms, where they have been harvested.
+   The table is optional: with none present, or with any letter of this name
+   missing from it, nothing is written here and the ordinary face is used
+   instead, since a name half in his hand and half in type reads as a fault
+   rather than as a limitation. */
+function writtenName(name, cx, cy, seed){
+  const T = typeof PEIRCE_HAND !== 'undefined' ? PEIRCE_HAND : null;
+  if (!T || !T.glyphs) return null;
+  const marks = [];
+  for (const ch of name){
+    if (ch === ' '){ marks.push(null); continue; }
+    const v = T.glyphs[ch];
+    if (!v || !v.length) return null;          // one gap and the whole name goes
+    marks.push(v);
+  }
+  const size = LAY.spotH * 0.55;               // the drawn face, in page units
+  const k = size / T.em;
+  const rnd = seededRand(seed + '#w');
+  const pick = [];
+  let w = 0;
+  for (const v of marks){
+    if (!v){ w += size * 0.3; pick.push(null); continue; }
+    const g = v[Math.floor(rnd() * v.length) % v.length];
+    pick.push(g); w += g.a * k;
+  }
+  let x = cx - w/2;
+  const y = cy + size * 0.32;                  // sit the writing line under the middle
+  const out = [];
+  for (const g of pick){
+    if (!g){ x += size * 0.3; continue; }
+    const tilt = (rnd() - 0.5) * 7;
+    out.push(`<path class="written" transform="translate(${r2(x)},${r2(y)}) scale(${
+      r2(k)}) rotate(${r2(tilt)})" d="${g.d}"/>`);
+    x += g.a * k;
+  }
+  return out.join('');
+}
+
+function handShift(seed){
+  const rnd = seededRand(seed + '#y');
+  return (rnd() - 0.5) * 1.8;
+}
+
+/* Drawing with ink rather than with a pen of one width.
+
+   Measured on the centrelines of nineteen of Peirce's own figures, about
+   90,000 samples: the stroke runs from roughly half its median width to about
+   1.6 times it, a coefficient of variation near 0.5. And it does not flicker —
+   two points stay alike over some four stroke widths and have drifted apart by
+   sixteen. Both of those are ratios, so they carry to any scale.
+
+   A single SVG path cannot change width along itself, so the stroke is drawn
+   as a row of overlapping pieces cut out of the same path with a dash window,
+   each piece carrying its own width from a smooth walk of that spread and that
+   length. Round caps make the joins invisible. */
+function inkRuns(len, baseW, seed){
+  const rnd = seededRand(seed + '#ink');
+  const run = Math.max(5, baseW * 4);
+  const n = Math.max(1, Math.min(60, Math.round(len / run)));
+  if (n < 2) return [{ w: baseW, dash: null }];
+  const step = len / n;
+  const out = [];
+  let g = 0;
+  for (let i = 0; i < n; i++){
+    g = g * 0.5 + (rnd() + rnd() + rnd() - 1.5) * 0.95;
+    // the walk's own spread is about 0.55; 0.80 takes the width to the
+    // measured coefficient of variation of 0.5, and the floor keeps the
+    // thinnest run from breaking the line
+    const lap = step * 0.4;
+    const from = Math.max(0, i * step - lap);
+    const to = Math.min(len, (i + 1) * step + lap);
+    out.push({ w: r2(Math.max(baseW * 0.5, baseW * Math.exp(g * 0.80))),
+               dash: `${r2(to - from)} ${r2(len * 2 + 20)}`,
+               off: r2(-from) });
+  }
+  return out;
+}
+function inkStroke(cls, d, len, baseW, seed){
+  const runs = inkRuns(len, baseW, seed);
+  if (runs.length < 2) return `<path class="${cls}" d="${d}"/>`;
+  return runs.map(r => `<path class="${cls}" style="stroke-width:${r.w}px" `+
+    `stroke-dasharray="${r.dash}" stroke-dashoffset="${r.off}" d="${d}"/>`).join('');
+}
+function polyLen(pts){
+  let L = 0;
+  for (let i = 1; i < pts.length; i++) L += dist(pts[i-1], pts[i]);
+  return L;
+}
+
+function cutPath(x, y, w, h, seed, wobble, hand){
+  const r = Math.min(22, h/2, w/2);
+  if (!wobble) return roundRect(x,y,w,h,r);
+  const rnd = seededRand(seed + (hand ? '~h' : ''));
+  /* How far the curve wanders off a true ellipse. In the manuscripts this was
+     measured at a median 0.074 of the cut's own width, so it scales with the
+     cut rather than being a fixed number of pixels: a large cut wanders more
+     than a small one, which is what a hand does. */
+  const amp = hand ? Math.max(2.2, Math.min(w, h) * 0.074) : 2.4;
+  const j = () => (rnd() - 0.5) * amp;
+  const x0=x+j(), y0=y+j(), x1=x+w+j(), y1=y+h+j();
+  const body = `M ${x0+r} ${y0}
+    L ${x1-r+j()} ${y0+j()} Q ${x1} ${y0} ${x1+j()} ${y0+r}
+    L ${x1+j()} ${y1-r+j()} Q ${x1} ${y1} ${x1-r+j()} ${y1}
+    L ${x0+r+j()} ${y1+j()} Q ${x0} ${y1} ${x0+j()} ${y1-r}
+    L ${x0+j()} ${y0+r+j()} Q ${x0} ${y0} ${x0+r} ${y0}`;
+  /* Peirce's own cuts often overshoot and cross at the join rather than
+     closing, but an open curve on a screen reads as a mistake rather than as a
+     hand, and a cut that does not enclose is the one thing in this notation
+     that must never be in doubt. So the curve is closed, and what is kept of
+     the finding is the wander, which is measured. */
+  return body + ' Z';
+}
+
+function roundRect(x,y,w,h,r){
+  return `M ${x+r} ${y} H ${x+w-r} Q ${x+w} ${y} ${x+w} ${y+r}
+          V ${y+h-r} Q ${x+w} ${y+h} ${x+w-r} ${y+h}
+          H ${x+r} Q ${x} ${y+h} ${x} ${y+h-r}
+          V ${y+r} Q ${x} ${y} ${x+r} ${y} Z`;
+}
+
+/* ---- paths for the lines of identity -------------------------------------
+   The points of a ligature are strung into chains, so that each unbroken run
+   of line is one path. Chains break only where a line ends or branches. */
+function lineChains(g, pos){
+  const adj = {};
+  for (const l of Object.keys(g.lns)) adj[l] = [];
+  for (const e of Object.values(g.edges)){
+    if (!pos[e.a] || !pos[e.b] || !adj[e.a] || !adj[e.b]) continue;
+    adj[e.a].push({ to:e.b, e:e.id });
+    adj[e.b].push({ to:e.a, e:e.id });
+  }
+  const used = new Set(), chains = [];
+  const deg = l => adj[l].length;
+  function walkFrom(start){
+    for (const first of adj[start]){
+      if (used.has(first.e)) continue;
+      used.add(first.e);
+      const pts = [start, first.to];
+      let prev = start, cur = first.to;
+      while (deg(cur) === 2){
+        const nxt = adj[cur].find(x => !used.has(x.e));
+        if (!nxt) break;
+        used.add(nxt.e);
+        prev = cur; cur = nxt.to; pts.push(cur);
+      }
+      chains.push(pts);
+    }
+  }
+  for (const l of Object.keys(adj)) if (deg(l) !== 2) walkFrom(l);
+  for (const l of Object.keys(adj)) walkFrom(l);   // whatever is left is a cycle
+  return chains;
+}
+// Between two points that share neither coordinate the line turns a corner:
+// it runs vertically at the smaller x, then across — the hook shape Peirce draws.
+function elbowPoints(chain, pos){
+  const out = [pos[chain[0]]];
+  for (let i = 1; i < chain.length; i++){
+    const a = out[out.length-1], b = pos[chain[i]];
+    if (!b) continue;
+    if (Math.abs(a.x-b.x) > 1 && Math.abs(a.y-b.y) > 1)
+      out.push(a.x < b.x ? { x:a.x, y:b.y } : { x:b.x, y:a.y });
+    out.push(b);
+  }
+  return out;
+}
+// A polyline with the corners rounded — the radius never exceeds half of either
+// adjacent run, so a corner can never overshoot its own segment — and with a
+// small hop wherever this line crosses another. The hop is Peirce's 'bridge',
+// "a bit of paper ribbon, with one line passing under it and the other upon it"
+// (Ms 455, quoted Roberts p. 55).
+function roundedPath(pts, maxR, hops){
+  const P = dedupePts(pts);
+  if (P.length < 2) return null;
+  const n = P.length;
+  const rad = new Array(n).fill(0);
+  // A crossing that falls inside a rounded corner has no straight run to be
+  // bridged on, and the bridge was simply dropped — two lines met flat on the
+  // page. The corner is squared off instead, which frees the whole segment.
+  const near = [];
+  if (hops) for (const list of hops) if (list) for (const q of list) near.push(q);
+  for (let i = 1; i < n-1; i++){
+    const d1 = dist(P[i-1], P[i]), d2 = dist(P[i], P[i+1]);
+    let r = Math.min(maxR, d1/2, d2/2);
+    if (near.some(q => Math.hypot(q.x - P[i].x, q.y - P[i].y) < HOPR + 2.5)) r = 0;
+    rad[i] = r < 0.8 ? 0 : r;
+  }
+  const towards = (p, q, r) => r <= 0 ? { x:p.x, y:p.y }
+    : { x: p.x + (q.x-p.x)/dist(p,q)*r, y: p.y + (q.y-p.y)/dist(p,q)*r };
+
+  let d = '';
+  for (let i = 0; i < n-1; i++){
+    const A = i === 0 ? P[0] : towards(P[i], P[i+1], rad[i]);
+    const B = i === n-2 ? P[n-1] : towards(P[i+1], P[i], rad[i+1]);
+    if (i === 0) d += `M ${r2(A.x)} ${r2(A.y)}`;
+    d += runWithHops(A, B, hops && hops[i]);
+    if (i < n-2){
+      const C = towards(P[i+1], P[i+2], rad[i+1]);
+      d += ` Q ${r2(P[i+1].x)} ${r2(P[i+1].y)} ${r2(C.x)} ${r2(C.y)}`;
+    }
+  }
+  return d;
+}
+const HOPR = 4.2;
+/* The bridge itself. A run may be horizontal or vertical, so the crossings are
+   measured as distances along it rather than as x positions, and the arc is
+   shrunk where the crossing sits close to a corner — a bridge that would not
+   fit used to be dropped, which left two lines meeting flat on the page. The
+   sweep is chosen so that the arc always rises off the same side: upwards on a
+   horizontal run, leftwards on a vertical one. */
+function runWithHops(A, B, pts){
+  const plain = ` L ${r2(B.x)} ${r2(B.y)}`;
+  if (!pts || !pts.length) return plain;
+  const dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy);
+  if (len < 3) return plain;
+  const ux = dx/len, uy = dy/len;
+  const sweep = (ux > 0.5 || uy > 0.5) ? 1 : 0;
+  const at = pts.map(p => (p.x-A.x)*ux + (p.y-A.y)*uy)
+                .filter(t => t > 0.6 && t < len - 0.6)
+                .sort((p,q) => p-q);
+  let d = '', last = 0;
+  for (const t of at){
+    const r = Math.min(HOPR, t - last - 0.4, len - t - 0.4);
+    if (r < 1.2) continue;
+    d += ` L ${r2(A.x + ux*(t-r))} ${r2(A.y + uy*(t-r))}` +
+         ` A ${r2(r)} ${r2(r)} 0 0 ${sweep} ${r2(A.x + ux*(t+r))} ${r2(A.y + uy*(t+r))}`;
+    last = t + r;
+  }
+  return d + plain;
+}
+function dedupePts(pts){
+  const P = [];
+  for (const p of pts){
+    if (!p) continue;
+    const q = P[P.length-1];
+    if (!q || Math.abs(q.x-p.x) > 0.4 || Math.abs(q.y-p.y) > 0.4) P.push(p);
+  }
+  return P;
+}
+const dist = (p,q) => Math.hypot(p.x-q.x, p.y-q.y) || 1e-6;
+
+/* Where one line crosses another, the horizontal one hops over. */
+/* Where two lines of identity cross, one is drawn bridging over the other, as
+   Peirce draws it (Ms 455). Which one bridges must not depend on the accident
+   of which happens to be running horizontally there, or the same pair of lines
+   passes over and under each other by turns down the page. Each ligature has a
+   rank already, the one its colour is taken from, and the higher rank always
+   takes the bridge: so a given pair crosses the same way every time, and the
+   line kept whole is the same line throughout the drawing. */
+function crossingHops(polys, keys){
+  const Ps = polys.map(dedupePts);
+  const hops = Ps.map(P => P.map(() => []));
+  const segs = [];
+  Ps.forEach((P, i) => {
+    for (let s = 0; s + 1 < P.length; s++){
+      const a = P[s], b = P[s+1];
+      const horiz = Math.abs(a.y - b.y) <= 0.5, vert = Math.abs(a.x - b.x) <= 0.5;
+      if (horiz === vert) continue;                    // degenerate or diagonal
+      segs.push({ i, s, a, b, horiz });
+    }
+  });
+  const key = i => (keys && keys[i] !== undefined) ? keys[i] : i;
+  for (let m = 0; m < segs.length; m++)
+    for (let n = m + 1; n < segs.length; n++){
+      const A = segs[m], B = segs[n];
+      if (A.i === B.i || A.horiz === B.horiz) continue;
+      const H = A.horiz ? A : B, V = A.horiz ? B : A;
+      const x = V.a.x, y = H.a.y;
+      const xlo = Math.min(H.a.x, H.b.x), xhi = Math.max(H.a.x, H.b.x);
+      const ylo = Math.min(V.a.y, V.b.y), yhi = Math.max(V.a.y, V.b.y);
+      if (!(x > xlo + 0.5 && x < xhi - 0.5 && y > ylo + 0.5 && y < yhi - 0.5)) continue;
+      const kh = key(H.i), kv = key(V.i);
+      const over = (kh === kv ? H.i > V.i : kh > kv) ? H : V;
+      // one ligature is drawn as several chains, so the same place on the page
+      // can be found twice; it is one crossing and takes one bridge
+      const here = hops[over.i][over.s];
+      if (here.some(q => Math.abs(q.x - x) < 0.01 && Math.abs(q.y - y) < 0.01)) continue;
+      here.push({ x, y });
+    }
+  return hops;
+}
+
+const r2 = n => Math.round(n*100)/100;
+
+/* ---- the renderer -------------------------------------------------------- */
+// Geometry only: sizes and positions for every area, node and line point.
+function geom(g, opts){
+  opts = opts || {};
+  const M = {}, P = {};
+  const LN = laneMap(g);
+  measure(g, g.root, M, opts.maxRow, LN);
+  place(g, g.root, 0, 0, M, P);
+  const pos = placeLines(g, P, LN);
+  return { M, P, pos, LN, W: M[g.root].w, H: M[g.root].h };
+}
+
+function renderGraph(g, opts){
+  opts = opts || {};
+  const G0 = geom(g, opts);
+  const M = G0.M, P = G0.P, pos = G0.pos, LN = G0.LN;
+  const W = G0.W, H = G0.H;
+  const parts = [];
+  const shade = opts.shade;
+  const wobble = opts.wobble !== false;
+  const hand = !!opts.hand;
+  const hl = opts.highlight || {};      // {nodeId:'add'|'del'|'move'}
+  const tint = opts.tint || {};         // {cutId: 0-3}, to tie a cut to part of a formula
+
+  // The frame is the sheet as drawn. Left to itself it is the graph's own size;
+  // given a frame it is that size, never smaller than the graph, with the graph
+  // centred in it. A proof pins one frame across all its steps so that nothing
+  // rescales or shifts between them.
+  const FW = opts.frame ? Math.max(opts.frame.W, W) : W;
+  const FH = opts.frame ? Math.max(opts.frame.H, H) : H;
+  const dx = r2((FW - W) / 2), dy = r2((FH - H) / 2);
+  const raised = opts.raised === false ? '' : ' raised';
+  const sheet = `<rect class="sa" x="0.5" y="0.5" width="${FW-1}" height="${FH-1}" rx="6"/>`;
+
+  function drawArea(areaId){
+    for (const id of g.areas[areaId].items){
+      const n = g.nodes[id], p = P[id];
+      const mark = hl[id] ? ' hl-'+hl[id] : '';
+      if (n.k === 'cut'){
+        const d = depthOf(g, n.inner);
+        const tc = tint[id] !== undefined ? ' tint' + tint[id] : '';
+        parts.push(`<path class="cut${mark}${tc}${raised}${shade && d%2===1 ? ' odd':''}" d="${
+          cutPath(p.x, p.y, p.w, p.h, n.id, wobble, hand)}" data-node="${n.id}" data-area="${n.inner}"/>`);
+      if (hand) parts.push(inkStroke('cut ink' + tc, cutPath(p.x, p.y, p.w, p.h, n.id, wobble, hand),
+        2*(p.w + p.h), LAY.cutW, n.id));
+        drawArea(n.inner);
+      } else {
+        const cx = p.x + p.w/2 + (n.hooks.length > 1 ? 6 : 0);
+        const cy = p.y + p.h/2;
+        const written = hand ? writtenName(n.name, cx, cy, n.id) : null;
+        parts.push(`<g class="spot${mark}" data-node="${n.id}">`+
+          `<rect class="spotbg" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="5"/>`+
+          (written || (`<text x="${cx}" y="${
+            r2(cy + (hand ? handShift(n.id) : 0))}" `+
+          (hand ? `rotate="${handRotate(n.id, n.name)}" ` : '')+
+          `dominant-baseline="central" text-anchor="middle">${esc(n.name)}</text>`))+
+          `</g>`);
+      }
+    }
+  }
+  drawArea(g.root);
+
+  // lines of identity, drawn heavy (C6-C8). A ligature is drawn as whole
+  // chains rather than edge by edge: a line is one graph (C7), and drawing it
+  // in pieces leaves the round ends of each piece stacked at every junction.
+  const colour = opts.colourLines && LN.count > 1;
+  const lc = ln => colour ? ' lc' + (LN.rank[LN.lig[ln]] % 7) : '';
+  let VARS = {}; try { VARS = lineVars(g); } catch(e){}
+  const chains = lineChains(g, pos);
+  const polys  = chains.map(ch => dedupePts(elbowPoints(ch, pos)));
+  const hops   = crossingHops(polys, chains.map(ch => LN.rank[LN.lig[ch[0]]]));
+  polys.forEach((pts, i) => {
+    const d = roundedPath(pts, 5, hops[i]);
+    if (!d) return;
+    const cls = 'loi' + lc(chains[i][0]);
+    parts.push(hand
+      ? inkStroke(cls, d, polyLen(pts), LAY.loiW, chains[i][0])
+      : `<path class="${cls}" d="${d}" data-chain="${chains[i].join(',')}"/>`);
+  });
+  // a ligature with a single point and no edge is the bare line of C6
+  for (const l of Object.values(g.lns)){
+    if (neighbours(g, l.id).length) continue;
+    const isHook = Object.values(g.nodes).some(n => n.k==='spot' && n.hooks.includes(l.id));
+    if (isHook) continue;
+    const p = pos[l.id];
+    parts.push(`<path class="loi${lc(l.id)}" d="M ${p.x} ${p.y} L ${p.x + LAY.bareW} ${p.y}" data-ln="${l.id}"/>`);
+  }
+  // where three or more lines meet, a dot just fills the join (C8, teridentity)
+  for (const l of Object.values(g.lns)){
+    if (neighbours(g, l.id).length >= 3){
+      const p = pos[l.id];
+      parts.push(`<circle class="branch${lc(l.id)}" cx="${p.x}" cy="${p.y}" r="1.7"/>`);
+    }
+  }
+  // hook labels: the variable each line carries, in the colour of that line,
+  // so that a relation can be read off the drawing the way it is written
+  if (opts.hookNumbers !== false)
+  for (const n of Object.values(g.nodes)){
+    if (n.k !== 'spot' || n.hooks.length < 2) continue;
+    const hp = hookPoints(g, n.id, P, LN);
+    n.hooks.forEach(h => {
+      const q = hp[h];
+      parts.push(`<text class="hooknum${lc(h)}" x="${q.x+6}" y="${
+        q.y-4}">${hookLabel(VARS[h], q.i)}</text>`);
+    });
+  }
+
+  // small grips on the points of the lines, for the editor
+  if (opts.handles)
+    for (const l of Object.values(g.lns)){
+      const p = pos[l.id]; if (!p) continue;
+      parts.push(`<circle class="handle" cx="${p.x}" cy="${p.y}" r="3.6" data-ln="${l.id}"/>`);
+    }
+
+  return { svg: sheet + `<g class="gr" transform="translate(${dx},${dy})">` + parts.join('\n') + '</g>',
+           w: FW, h: FH, dx, dy, P, pos, M };
+}
+
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function svgDoc(g, opts){
+  opts = opts || {};
+  const r = renderGraph(g, opts);
+  const pad = opts.pad || 10;
+  return `<svg class="eg${opts && opts.hand ? ' hand' : ''}" xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} ${-pad} ${r.w+2*pad} ${r.h+2*pad}" `+
+         `width="${(r.w+2*pad)*(opts.scale||1)}" height="${(r.h+2*pad)*(opts.scale||1)}">${r.svg}</svg>`;
+}
+
+/* ============================================================================
+   A LINEAR NOTATION FOR GRAPHS, so that a graph can be written down exactly.
+
+     P Q            two graphs juxtaposed on one area  (C3: conjunction)
+     ( X )          a cut with X on its area            (C5)
+     ( )            the empty cut, the pseudograph
+     Name           a spot with no hooks
+     Name[a,b]      a spot whose hooks lie on the ligatures a and b
+     *a             a point of the ligature a on this area
+     a~b            the ligatures a and b joined on this area
+
+   A ligature named in a nested area is threaded inwards from its outermost
+   occurrence, which is what fixes whether it reads 'some' or 'any' (Roberts
+   p. 51).
+   ========================================================================== */
+
+function parseEG(src){
+  const g = newGraph();
+  const lig = Object.create(null);      // name -> { home, spine:{area:ln} }
+  let i = 0;
+
+  function ws(){ while (i < src.length && /\s/.test(src[i])) i++; }
+  function ident(){
+    // a spot whose name has spaces in it — "is a catholic" — is quoted
+    if (src[i] === '"'){
+      const j = src.indexOf('"', i+1);
+      if (j < 0) throw new Error('unclosed quotation at '+i);
+      const t = src.slice(i+1, j); i = j+1; return t;
+    }
+    const m = /^[A-Za-z_][A-Za-z0-9_'.\-]*/.exec(src.slice(i));
+    if (!m) throw new Error('expected a name at '+i);
+    i += m[0].length;
+    return m[0];
+  }
+  function ligName(){
+    const m = /^[a-z][A-Za-z0-9_]*/.exec(src.slice(i));
+    if (!m) throw new Error('expected a ligature name at '+i);
+    i += m[0].length; return m[0];
+  }
+  function ensure(name, area){
+    let b = lig[name];
+    if (!b){ b = lig[name] = { home: area, spine: {} }; b.spine[area] = addLn(g, area); return b.spine[area]; }
+    if (b.spine[area]) return b.spine[area];
+    const path = areaPath(g, area);
+    const hi = path.indexOf(b.home);
+    if (hi < 0) throw new Error('ligature "'+name+'" used outside the area it starts on');
+    let prev = b.spine[b.home];
+    for (let k = hi+1; k < path.length; k++){
+      const a = path[k];
+      if (!b.spine[a]){ b.spine[a] = addLn(g, a); addEdge(g, prev, b.spine[a]); }
+      prev = b.spine[a];
+    }
+    return b.spine[area];
+  }
+
+  function body(area){
+    for(;;){
+      ws();
+      if (i >= src.length) return;
+      const c = src[i];
+      if (c === ')' || c === '}' || c === '|') return;
+      if (c === '"'){
+        const name = ident();
+        let args = [];
+        ws();
+        if (src[i] === '['){
+          i++;
+          for(;;){ ws(); if (src[i]===']'){i++;break;} args.push(ligName()); ws();
+            if (src[i]===','){i++;continue;} if (src[i]===']'){i++;break;}
+            throw new Error('expected , or ] at '+i); }
+        }
+        const sid = addSpot(g, area, name, args.length);
+        args.forEach((a,k) => addEdge(g, g.nodes[sid].hooks[k], ensure(a, area)));
+        continue;
+      }
+      if (c === '('){
+        i++;
+        const cut = addCut(g, area);
+        body(g.nodes[cut].inner);
+        ws();
+        if (src[i] !== ')') throw new Error('missing ) at '+i);
+        i++;
+        continue;
+      }
+      if (c === '{'){          // { A | B } — a scroll: A on the outer close,
+        i++;                   // B on the loop (C4)
+        const outer = addCut(g, area), oa = g.nodes[outer].inner;
+        body(oa);
+        ws();
+        if (src[i] !== '|') throw new Error('a scroll needs | between antecedent and consequent, at '+i);
+        i++;
+        const loop = addCut(g, oa);
+        g.nodes[outer].scroll = loop;
+        body(g.nodes[loop].inner);
+        ws();
+        if (src[i] !== '}') throw new Error('missing } at '+i);
+        i++;
+        continue;
+      }
+      if (c === '*'){ i++; ensure(ligName(), area); continue; }
+      // "a~b" — a join
+      const jm = /^([a-z][A-Za-z0-9_]*)\s*~\s*([a-z][A-Za-z0-9_]*)/.exec(src.slice(i));
+      if (jm){ i += jm[0].length; addEdge(g, ensure(jm[1], area), ensure(jm[2], area)); continue; }
+      const name = ident();
+      let args = [];
+      ws();
+      if (src[i] === '['){
+        i++;
+        for(;;){
+          ws();
+          if (src[i] === ']'){ i++; break; }
+          args.push(ligName());
+          ws();
+          if (src[i] === ','){ i++; continue; }
+          if (src[i] === ']'){ i++; break; }
+          throw new Error('expected , or ] at '+i);
+        }
+      }
+      const sid = addSpot(g, area, name, args.length);
+      args.forEach((a,k) => addEdge(g, g.nodes[sid].hooks[k], ensure(a, area)));
+    }
+  }
+  body(g.root);
+  ws();
+  if (i < src.length) throw new Error('unexpected "'+src[i]+'" at '+i);
+  return g;
+}
+
+/* --- and back again -------------------------------------------------------- */
+function qname(s){ return /^[A-Za-z_][A-Za-z0-9_'.\-]*$/.test(s) ? s : '"'+s+'"'; }
+function writeEG(g, plain){
+  // Names are assigned area by area, exactly as the endoporeutic reading
+  // assigns variables, so that a line running out of an area and back in is
+  // written as two ligatures joined on the inner area.
+  const st = { n: 0 };
+  const alpha = 'abcdefghijklmnopqrstuvwxyz';
+  const fresh = () => alpha[st.n++ % 26] + (st.n > 26 ? String(Math.floor(st.n/26)) : '');
+  const hooks = new Set();
+  for (const n of Object.values(g.nodes))
+    if (n.k === 'spot') n.hooks.forEach(h => hooks.add(h));
+
+  function areaX(aid, inherited, skip){
+    const A = g.areas[aid], here = new Set(A.lns);
+    const parent = {};
+    const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    const union = (x,y) => { x=find(x); y=find(y); if (x!==y) parent[x]=y; };
+    A.lns.forEach(l => parent[l] = l);
+    for (const e of Object.values(g.edges))
+      if (here.has(e.a) && here.has(e.b)) union(e.a, e.b);
+
+    const inh = {}, nameOfComp = {};
+    for (const l of A.lns){
+      const r = find(l);
+      if (!inh[r]) inh[r] = [];
+      if (inherited[l] !== undefined && !inh[r].includes(inherited[l])) inh[r].push(inherited[l]);
+    }
+    const out = [], joins = [], news = [];
+    for (const l of A.lns){
+      const r = find(l);
+      if (nameOfComp[r] !== undefined) continue;
+      const got = inh[r] || [];
+      if (!got.length){ nameOfComp[r] = fresh(); news.push(nameOfComp[r]); }
+      else {
+        nameOfComp[r] = got[0];
+        for (let i=1;i<got.length;i++) joins.push(got[0]+'~'+got[i]);
+      }
+    }
+    const nm0 = l => nameOfComp[find(l)];
+    // A branch with a loose end (R3(a)) puts a second point of one ligature on
+    // one area. The linear form needs a second name for it, joined to the
+    // first, or the branch would be lost.
+    const extra = {};
+    // A branch with a loose end (R3(a)) puts a second point of one ligature on
+    // one area; it needs a second name, joined to the first, or it would be
+    // lost. Only genuinely loose points are treated this way — a point the line
+    // merely passes through is not a separate thing (C7).
+    const seenLoose = new Set();
+    const leaves = l => neighbours(g, l).some(w => g.lns[w].area !== aid);
+    for (const l of A.lns){
+      if (hooks.has(l) || leaves(l)) continue;
+      const r = find(l);
+      if (!seenLoose.has(r)){ seenLoose.add(r); continue; }
+      extra[l] = fresh();
+      joins.push(nameOfComp[r] + '~' + extra[l]);
+    }
+    const nm = l => extra[l] !== undefined ? extra[l] : nm0(l);
+    const shown = new Set();
+    for (const l of A.lns){
+      if (hooks.has(l)) continue;
+      const k = nm0(l);
+      if (!shown.has(k)){ shown.add(k); out.push('*'+k); }
+    }
+    for (const l of A.lns) if (extra[l] !== undefined) out.push('*'+extra[l]);
+    out.push(...joins);
+    for (const id of A.items){
+      if (id === skip) continue;
+      const n = g.nodes[id];
+      if (n.k === 'spot'){
+        out.push(qname(n.name) + (n.hooks.length ? '['+n.hooks.map(nm).join(',')+']' : ''));
+        continue;
+      }
+      const childInh = {};
+      const inSet = new Set(g.areas[n.inner].lns);
+      for (const e of Object.values(g.edges)){
+        if (here.has(e.a) && inSet.has(e.b)) childInh[e.b] = nm0(e.a);
+        else if (here.has(e.b) && inSet.has(e.a)) childInh[e.a] = nm0(e.b);
+      }
+      if (!plain && n.scroll && g.nodes[n.scroll] && g.nodes[n.scroll].area === n.inner){
+        const loop = n.scroll;
+        const sub = areaX(n.inner, childInh, loop);      // the outer close
+        const loopSet = new Set(g.areas[g.nodes[loop].inner].lns);
+        const oaSet = new Set(g.areas[n.inner].lns);
+        const loopInh = {};
+        for (const e of Object.values(g.edges)){
+          if (oaSet.has(e.a) && loopSet.has(e.b)) loopInh[e.b] = sub.nm(e.a);
+          else if (oaSet.has(e.b) && loopSet.has(e.a)) loopInh[e.a] = sub.nm(e.b);
+        }
+        out.push('{ ' + sub.text + ' | ' + areaX(g.nodes[loop].inner, loopInh).text + ' }');
+      } else {
+        out.push('( ' + areaX(n.inner, childInh).text + ' )');
+      }
+    }
+    return { text: out.join(' '), nm };
+  }
+  return areaX(g.root, {}).text;
+}
+
+
+</script><script>"use strict";
+(() => {   // apart: the graph code has its own flat(), draw() and others
+// The Word panel: notation in, a picture of the graph out. The notation is kept as the picture's description, so a graph
+// can be selected later, changed and replaced. Reads and draws with the page's own code (../src).
+const $ = id => document.getElementById(id), TAG = 'Existential graph: ';
+let now = null, inWord = false;
+function flat(s){                       // the page's classes written out, since a picture carries no style sheet
+  return s.replace(/<rect class="sa"[^>]*\/>|<rect class="spotbg"[^>]*\/>/g, '')
+    .replace(/<path class="cut( odd)?"/g, (m, odd) => `<path fill="${odd ? '#e6e6e6' : '#ffffff'}" stroke="#1a1a1a" stroke-width="1.5" stroke-linejoin="round"`)
+    .replace(/<path class="loi[^"]*"/g, '<path fill="none" stroke="#1a1a1a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"')
+    .replace(/<circle class="branch[^"]*"/g, '<circle fill="#1a1a1a"')
+    .replace(/<text class="hooknum[^"]*" /g, '<text font-family="Times New Roman" font-style="italic" font-weight="600" font-size="11" fill="#555555" ')
+    .replace(/<tspan class="hookpl">/g, '<tspan font-family="Arial" font-style="normal" font-weight="400" font-size="11">')
+    .replace(/<text x="([\d.]+)" y="([\d.]+)" dominant-baseline="central" /g, (m, x, y) => `<text x="${x}" y="${(+y + 4.3).toFixed(1)}" font-family="Times New Roman" font-size="14" fill="#1a1a1a" `)
+    .replace(/ data-\w+="[^"]*"| class="[^"]*"/g, '');
+}
+const plainErr = e => { const m = String(e && e.message || e), at = m.match(/ at (\d+)$/); const t = at ? m.slice(0, at.index) + ', at character ' + (+at[1] + 1) : m; return t.replace(/ligature/g, 'line').replace(/^./, c => c.toUpperCase()).replace(/[.\s]*$/, '.'); };
+function say(t, bad){ $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; }
+function draw(){
+  const s = $('src').value.trim(); now = null;
+  try {
+    if (!s) throw 0;
+    const g = $('kind').value === 'fol' ? compileFormula(parseFormula(s)).graph : parseEG(s);
+    const eg = writeEG(g), back = parseEG(eg);          // what is stored must draw the same graph again
+    const svg = flat(svgDoc($('kind').value === 'fol' ? back : g, {shade: $('shade').checked, wobble: true, raised: false, pad: 4, hookNumbers: $('nums').checked}));
+    const [, w, h] = svg.match(/width="([\d.]+)" height="([\d.]+)"/);
+    now = {svg, w: +w, h: +h, eg: $('kind').value === 'fol' ? eg : s};
+    $('see').innerHTML = svg;
+    let r = ''; try { r = fmtFull(sugar(readGraph(g))); } catch (e) {}
+    say(r);
+  } catch (e) { $('see').innerHTML = ''; if (e) say(plainErr(e), true); else say(''); }
+  $('put').disabled = $('swap').disabled = !now || !inWord;
+}
+function png(n){                        // five dots to the pixel: sharp in print
+  return new Promise((ok, no) => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'), k = 5; c.width = Math.ceil(n.w * k); c.height = Math.ceil(n.h * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); ok(c.toDataURL('image/png').split(',')[1]); }; im.onerror = () => no(new Error('The graph could not be drawn')); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(n.svg); });
+}
+async function insert(swap){
+  if (!now) return; const n = now, k = +$('size').value * 0.75;     // Word measures in points
+  $('put').disabled = $('swap').disabled = true;
+  try {
+    const b = await png(n);
+    await Word.run(async cx => {
+      const sel = cx.document.getSelection(); let pic;
+      if (swap) { const old = sel.inlinePictures.getFirstOrNullObject(); old.load('isNullObject,altTextDescription'); await cx.sync();
+        if (old.isNullObject || !(old.altTextDescription || '').startsWith(TAG)) throw new Error('Select a graph in the document first');
+        pic = old.insertInlinePictureFromBase64(b, 'Replace'); }
+      else pic = sel.insertInlinePictureFromBase64(b, 'End');
+      pic.lockAspectRatio = true; pic.width = n.w * k; pic.height = n.h * k; pic.altTextDescription = TAG + n.eg;
+      if (!swap) pic.getRange('End').select();
+      await cx.sync();
+    });
+    say(swap ? 'Replaced.' : 'Inserted.');
+  } catch (e) { say(plainErr(e), true); }
+  $('put').disabled = $('swap').disabled = !now;
+}
+async function look(){                  // a graph selected in the document comes back into the box
+  try { await Word.run(async cx => { const p = cx.document.getSelection().inlinePictures.getFirstOrNullObject(); p.load('isNullObject,altTextDescription'); await cx.sync();
+    const d = p.isNullObject ? '' : p.altTextDescription || '', mine = d.startsWith(TAG); $('swap').hidden = !mine;
+    if (mine && d !== look.last) { $('kind').value = 'eg'; $('src').value = d.slice(TAG.length); draw(); } look.last = mine ? d : ''; }); } catch (e) {}
+}
+$('take').onclick = async () => { try { await Word.run(async cx => { const r = cx.document.getSelection(); r.load('text'); await cx.sync();
+    const s = r.text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").trim(); if (!s) { say('Select some text in the document first.', true); return; }
+    let k = 'eg'; try { parseEG(s); } catch (e) { try { parseFormula(s); k = 'fol'; } catch (f) {} } $('kind').value = k; $('src').value = s; draw(); }); } catch (e) { say(plainErr(e), true); } };
+$('src').oninput = $('kind').onchange = $('shade').onchange = $('nums').onchange = draw;
+$('put').onclick = () => insert(false); $('swap').onclick = () => insert(true);
+$('take').disabled = true; draw();
+if (window.Office) Office.onReady(i => { inWord = !!(i && i.host === 'Word'); $('take').disabled = !inWord; draw();
+  if (inWord) { Office.context.document.addHandlerAsync(Office.EventType.DocumentSelectionChanged, look); look(); } });
+
+})();
+</script></body></html>

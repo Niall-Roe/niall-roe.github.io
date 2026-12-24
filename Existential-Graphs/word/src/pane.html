@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Existential Graphs</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+:root{--bg:#fff;--fg:#222;--mut:#666;--line:#c8c8c8;--acc:#2b579a}
+@media(prefers-color-scheme:dark){:root{--bg:#262626;--fg:#eee;--mut:#aaa;--line:#555;--acc:#8ab4f8}}
+*{box-sizing:border-box}body{margin:0;padding:14px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,sans-serif}
+label.t{display:block;font-weight:600;margin:0 0 5px}textarea{width:100%;min-height:92px;font:15px/1.5 Menlo,monospace;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}button,select{font:inherit;min-height:34px;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+button.go{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:600}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#see{border:1px solid var(--line);border-radius:6px;background:#fff;min-height:110px;padding:10px;overflow:auto;text-align:center}#see svg{max-width:100%;height:auto}
+#msg{min-height:21px;margin:8px 0;color:var(--mut)}#msg.bad{color:#c0392b}@media(prefers-color-scheme:dark){#msg.bad{color:#ff8a7a}}
+.row label{display:flex;gap:6px;align-items:center}details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer}td{padding:3px 10px 3px 0;vertical-align:top}td:first-child{font-family:Menlo,monospace;white-space:nowrap}
+</style></head><body>
+<label class="t" for="src">Graph</label>
+<textarea id="src" spellcheck="false" autocapitalize="off" autocorrect="off">( man[x] ( mortal[x] ) )</textarea>
+<div class="row"><select id="kind" aria-label="How it is written"><option value="eg">Linear notation</option><option value="fol">Ordinary logic</option></select><button id="take">Use selected text</button></div>
+<div id="see" aria-label="Preview"></div><div id="msg" role="status"></div>
+<div class="row"><label><input type="checkbox" id="shade" checked>Shading</label><label><input type="checkbox" id="nums" checked>Numbered lines</label><label>Size <select id="size"><option value="0.75">Small</option><option value="1" selected>Medium</option><option value="1.35">Large</option></select></label></div>
+<div class="row"><button class="go" id="put">Insert</button><button id="swap" hidden>Replace selected graph</button></div>
+<details><summary>Notation</summary><table><tr><td>P Q</td><td>both on one area</td></tr><tr><td>( P )</td><td>P inside a cut</td></tr><tr><td>{ P | Q }</td><td>scroll: if P, then Q</td></tr><tr><td>man[x]</td><td>a word with a line</td></tr><tr><td>loves[x,y]</td><td>a word with two lines</td></tr><tr><td>*x</td><td>a line on this area</td></tr><tr><td>x~y</td><td>two lines joined</td></tr><tr><td>"is wise"[x]</td><td>words with spaces</td></tr></table></details>
+<script>"use strict";
+/*@@SRC@@*/
+</script><script>"use strict";
+(() => {   // apart: the graph code has its own flat(), draw() and others
+/*@@PANE@@*/
+})();
+</script></body></html>
